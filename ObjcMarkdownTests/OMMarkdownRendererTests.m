@@ -864,6 +864,23 @@ static BOOL OMDMathToolchainAvailable(void)
     }
 }
 
+- (void)testStyledDisplayMathKeepsSourceForCopy
+{
+    OMMarkdownRenderer *renderer = [[[OMMarkdownRenderer alloc] init] autorelease];
+    NSString *source = @"x^2 + y^2 = z^2";
+    NSAttributedString *rendered = [renderer attributedStringFromMarkdown:
+        [NSString stringWithFormat:@"$$\n%@\n$$", source]];
+    NSRange range = [[rendered string] rangeOfString:source];
+    XCTAssertNotEqual(range.location, NSNotFound);
+    if (range.location == NSNotFound) {
+        return;
+    }
+    XCTAssertNil([rendered attribute:OMRenderedObjectAttributeName
+                              atIndex:range.location effectiveRange:NULL]);
+    XCTAssertEqualObjects([rendered attribute:OMMarkdownRendererDisplayMathSourceAttributeName
+                                      atIndex:range.location effectiveRange:NULL], source);
+}
+
 - (void)testCurrencyTextIsNotParsedAsMath
 {
     OMMarkdownRenderer *renderer = [[[OMMarkdownRenderer alloc] init] autorelease];
