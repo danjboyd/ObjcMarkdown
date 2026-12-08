@@ -116,10 +116,14 @@ Windows packaging input expectations:
   `hostDependencies.windows.msys2Packages`
 - the staged/installable runtime must include `WinUITheme`
 - the packaged Windows default theme must be `WinUITheme`
-- the GNUstep backend is `danjboyd/libs-back`'s carry release
-  (`carry-0.32.0.5`), installed over MSYS2's stock one through
-  `msys2-package-urls` in `.github/workflows/windows-packaging.yml`;
-  WinUITheme's title-bar tabs, shadows and per-monitor DPI need it
+- GNUstep is gnustep-cli-new's patched Windows toolchain
+  (`toolchain-variant: patched` in `.github/workflows/windows-packaging.yml`,
+  pinned with its digests; `windows-build.yml` uses the same release). Its
+  patch layer carries `danjboyd/libs-back`'s carry series, which WinUITheme's
+  title-bar tabs, shadows and per-monitor DPI need, and the fixes in
+  `packaging/patches` the MSI used to build itself. Don't list a package in
+  `msys2-package-urls` that replaces one of the layer's files: the packager
+  refuses it
 
 - `plugins-themes-winuitheme`
 

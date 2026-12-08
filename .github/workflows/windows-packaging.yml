@@ -33,7 +33,7 @@ jobs:
 
   build-msi:
     needs: resolve-version
-    uses: danjboyd/gnustep-packager/.github/workflows/package-gnustep-app.yml@v0.1.4
+    uses: danjboyd/gnustep-packager/.github/workflows/package-gnustep-app.yml@v0.1.19
     with:
       manifest-path: packaging/manifests/windows-msi.manifest.json
       backend: msi
@@ -42,11 +42,17 @@ jobs:
       # the app's About and Info-gnustep.plist match the MSI (#119).
       preflight-shell: bash
       preflight-command: ./packaging/ci/set-version.sh '${{ needs.resolve-version.outputs.package_version }}'
-      # danjboyd/libs-back's carry branch in place of the stock 0.32 backend:
-      # WinUITheme draws window tabs in the title bar, Windows' shadows and
-      # per-monitor DPI only with it. ScreenshotTool's MSI ships the same.
-      msys2-package-urls: >-
-        https://github.com/danjboyd/libs-back/releases/download/carry-0.32.0.5/mingw-w64-clang-x86_64-gnustep-back-0.32.0.5-1-any.pkg.tar.zst
+      # gnustep-cli-new's patched Windows toolchain (#339): its patch layer
+      # carries the GNUstep fixes this MSI used to build or install itself
+      # (packaging/patches: the #94 base hash and gui layout fixes, the
+      # theme-defaults fix and libs-gui 3f5efad1 for #121; danjboyd/libs-back's
+      # carry series for WinUITheme's title-bar tabs, shadows and per-monitor
+      # DPI). Keep windows-build.yml on the same release and digests.
+      toolchain-variant: patched
+      gnustep-cli-manifest-url: https://github.com/danjboyd/gnustep-cli-new/releases/download/v0.1.14/release-manifest.json
+      gnustep-cli-bootstrap-url: https://github.com/danjboyd/gnustep-cli-new/releases/download/v0.1.14/gnustep-bootstrap.sh
+      gnustep-cli-bootstrap-sha256: b6731481db237651045c844af409fd06711bbd96ecfc9ce569f09cffead22b94
+      gnustep-cli-bootstrap-ps1-sha256: 7a36112085576072007e6d0f2c5b8a96926b00d8683826d5cc76ed24fd0aff75
       run-validation: true
       run-smoke: true
       upload-artifacts: true

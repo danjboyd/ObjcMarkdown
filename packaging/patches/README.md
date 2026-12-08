@@ -11,22 +11,16 @@ are fixed upstream:
   After a change here the image is rebuilt, and both workflows that pin
   its digest (`linux-gnustep-clang.yml`, `linux-appimage.yml`) need the
   new one.
-- the Windows MSI: `packaging/scripts/build-windows-gnustep-patches.sh`
-  (run by `build-windows.ps1`) rebuilds gnustep-base 1.31.1 and
-  gnustep-gui 0.32.0 from their release tarballs the way MSYS2's CLANG64
-  packages are built, with these patches, and replaces the toolchain's
-  two DLLs before the app is built and staged. It checks that the
-  toolchain has those versions, and replaces the DLLs only in CI.
-  `packaging/windows/patches/` holds upstream commits the 0.31.1 and
-  0.32.0 releases lack and the Linux pins already include: the one
-  MSYS2's gnustep-base package applies (bace6f54), and libs-gui
-  3f5efad1b, which stops `NSScrollView` re-tiling without end when
-  `autohidesScrollers` shows one scroller and hides the other (a large
-  document in Split, #121). Drop each when the toolchain's release has it.
+- the Windows MSI: nothing here. The MSI builds on gnustep-cli-new's
+  patched Windows toolchain (`toolchain-variant: patched` in
+  `windows-packaging.yml`, #339), whose patch layer carries the base hash
+  and gui layout fixes (#94), the theme-defaults fix, libs-gui 3f5efad1
+  (`NSScrollView` re-tiling without end, #121) and the libs-back series
+  WinUITheme needs. When a fix here changes, check that the layer still
+  carries the same one.
 
-Each patch applies to the commit the Linux builds pin and to the release
-the Windows build uses; check both before moving either. The macOS build
-uses Cocoa and doesn't need them.
+Each patch applies to the commit the Linux builds pin; check it before
+moving the pin. The macOS build uses Cocoa and doesn't need them.
 
 | Patch | Fixes | Upstream |
 |---|---|---|
