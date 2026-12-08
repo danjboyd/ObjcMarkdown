@@ -16,10 +16,11 @@ permissions:
   contents: read
 
 env:
-  # Keep these in step with danjboyd/gnustep-packager's
-  # package-gnustep-app.yml at the ref windows-packaging.yml pins.
-  GNUSTEP_CLI_MANIFEST_URL: https://github.com/danjboyd/gnustep-cli-new/releases/download/v0.1.0-dev/release-manifest.json
-  GNUSTEP_CLI_BOOTSTRAP_URL: https://raw.githubusercontent.com/danjboyd/gnustep-cli-new/master/scripts/bootstrap/gnustep-bootstrap.ps1
+  # The same gnustep-cli-new release, digest and variant as
+  # windows-packaging.yml, so the tests run on the GNUstep the MSI ships.
+  GNUSTEP_CLI_MANIFEST_URL: https://github.com/danjboyd/gnustep-cli-new/releases/download/v0.1.14/release-manifest.json
+  GNUSTEP_CLI_BOOTSTRAP_URL: https://github.com/danjboyd/gnustep-cli-new/releases/download/v0.1.14/gnustep-bootstrap.ps1
+  GNUSTEP_CLI_BOOTSTRAP_PS1_SHA256: 7a36112085576072007e6d0f2c5b8a96926b00d8683826d5cc76ed24fd0aff75
   # The same tools-xctest commit as the Linux CI image (ci/linux/Dockerfile).
   TOOLS_XCTEST_REPO: danjboyd/tools-xctest
   TOOLS_XCTEST_COMMIT: 23a8217ebf1a192a2bba2842b13874ff42604cf6
@@ -66,7 +67,9 @@ jobs:
           $env:PATH = (Join-Path '${{ steps.msys2.outputs.msys2-location }}' 'clang64\bin') + ";" + $env:PATH
           curl.exe --fail --location --show-error --connect-timeout 30 --max-time 300 --output $bootstrap $env:GNUSTEP_CLI_BOOTSTRAP_URL
           if ($LASTEXITCODE -ne 0) { throw "bootstrap download failed" }
-          pwsh -NoProfile -ExecutionPolicy Bypass -File $bootstrap --json --yes setup --user --root $root --manifest $env:GNUSTEP_CLI_MANIFEST_URL
+          $sha256 = (Get-FileHash -Algorithm SHA256 $bootstrap).Hash.ToLowerInvariant()
+          if ($sha256 -ne $env:GNUSTEP_CLI_BOOTSTRAP_PS1_SHA256) { throw "gnustep-bootstrap.ps1 sha256 mismatch: got $sha256" }
+          pwsh -NoProfile -ExecutionPolicy Bypass -File $bootstrap --json --yes setup --user --root $root --manifest $env:GNUSTEP_CLI_MANIFEST_URL --variant patched
           if ($LASTEXITCODE -ne 0) { throw "toolchain setup failed" }
           "GP_GNUSTEP_CLI_ROOT=$root" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           # As the packaging does: the toolchain's own tools and runtime first on
