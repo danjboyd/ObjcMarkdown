@@ -20,6 +20,7 @@ import uuid
 
 PROC = Path('/proc')
 MAX_COMMAND = 256 * 1024
+COLLECTOR_CONNECTION = {}
 SAFE_ENV = frozenset('PATH HOME DISPLAY WAYLAND_DISPLAY XDG_SESSION_TYPE '
     'XDG_CURRENT_DESKTOP XDG_RUNTIME_DIR GSETTINGS_BACKEND GSETTINGS_SCHEMA_DIR '
     'GSTheme GNUSTEP_CONFIG_FILE GNUSTEP_USER_CONFIG_FILE GNUSTEP_USER_DEFAULTS_DIR '
@@ -120,6 +121,31 @@ class Log:
         self.file.close()
 
 
+def desktop_connection(environ=None):
+    """Resolve an agent's desktop connection using file metadata, not cookie contents."""
+    source = os.environ if environ is None else environ
+    runtime = source.get('XDG_RUNTIME_DIR') or '/run/user/{}'.format(os.getuid())
+    values = {'DISPLAY': source.get('DISPLAY') or ':0', 'XDG_RUNTIME_DIR': runtime}
+    auth = source.get('XAUTHORITY')
+    if not auth:
+        candidates = []
+        try:
+            directory = Path(runtime)
+            if directory.stat().st_uid == os.getuid():
+                for path in directory.glob('.mutter-Xwaylandauth.*'):
+                    st = path.lstat()
+                    if stat.S_ISREG(st.st_mode) and st.st_uid == os.getuid():
+                        candidates.append((st.st_mtime_ns, str(path)))
+        except OSError:
+            pass
+        auth = max(candidates)[1] if candidates else '/dev/null'
+    values['XAUTHORITY'] = auth
+    note = dict(values, display_source='environment' if source.get('DISPLAY') else 'fallback :0',
+                auth_source='environment' if source.get('XAUTHORITY') else
+                ('newest owned Mutter auth file' if auth != '/dev/null' else 'not found; connection may fail'))
+    return values, note
+
+
 def tool_environment():
     env = {'PATH': os.environ.get('PATH', '/usr/bin:/bin'), 'LANG': 'C.UTF-8',
            'LC_ALL': 'C.UTF-8', 'PYTHONDONTWRITEBYTECODE': '1',
@@ -127,6 +153,7 @@ def tool_environment():
     for key in ('DISPLAY', 'XAUTHORITY', 'XDG_RUNTIME_DIR'):
         if key in os.environ:
             env[key] = os.environ[key]
+    env.update(COLLECTOR_CONNECTION)
     return env
 
 
@@ -192,6 +219,22 @@ def focused_window():
     return window_number(command(['xdotool', 'getwindowfocus', '-f']))
 
 
+def window_classes(props):
+    found = re.search(r'WM_CLASS\(STRING\)\s*=\s*(.*)', props)
+    return re.findall(r'"([^"]*)"', found[1]) if found else []
+
+
+def capture_target():
+    focused = focused_window()
+    active = window_number(command(['xprop', '-root', '_NET_ACTIVE_WINDOW']))
+    candidates = list(dict.fromkeys(w for w in (active, focused) if w and w > 1))
+    classes = {w: window_classes(command(['xprop', '-id', hex(w), 'WM_CLASS'])) for w in candidates}
+    target = next((w for w in candidates if 'MarkdownViewer' in classes[w]),
+                  candidates[0] if candidates else None)
+    return target, dict(input_focus=focused, active_window=active, target=target,
+        wm_class=classes.get(target, []), target_is_viewer='MarkdownViewer' in classes.get(target, []))
+
+
 def discover_viewers(deadline=None):
     """X window -> WM_CLASS -> _NET_WM_PID -> UID/executable/start identity."""
     listing = command(['xprop', '-root', '_NET_CLIENT_LIST', '_NET_CLIENT_LIST_STACKING'])
@@ -206,8 +249,7 @@ def discover_viewers(deadline=None):
             raise TimeoutError('window discovery exceeded the capture deadline; discovery incomplete')
         props = command(['xprop', '-id', win, 'WM_CLASS', '_NET_WM_PID'], 1)
         match = re.search(r'_NET_WM_PID\(CARDINAL\)\s*=\s*(\d+)', props)
-        classes = re.search(r'WM_CLASS\(STRING\)\s*=\s*(.*)', props)
-        if not match or not classes or 'MarkdownViewer' not in re.findall(r'"([^"]*)"', classes[1]):
+        if not match or 'MarkdownViewer' not in window_classes(props):
             continue
         pid = int(match[1])
         try:
@@ -244,6 +286,8 @@ def snapshot(pid, record, log):
             '-ex', 'set confirm off', '-ex', 'set pagination off', '-ex', 'set print elements 64',
             '-ex', 'set backtrace limit 64', '-ex', 'attach {}'.format(pid),
             '-ex', 'thread apply all bt', '-ex', 'detach'], 5)
+        if any(word in trace.lower() for word in ('operation not permitted', 'permission denied', 'ptrace_scope')):
+            log.write('GDB ATTACH REFUSED', 'Backtrace unavailable for viewer {}: ptrace policy/permissions denied attach; no escalation or policy change attempted.'.format(pid))
         log.write('viewer {} all-thread backtrace'.format(pid), trace)
     except (OSError, ValueError, subprocess.SubprocessError) as ex:
         log.write('viewer {} unavailable'.format(pid), ex)
@@ -372,8 +416,8 @@ def record_messages(target):
 
 
 def capture(duration=30):
-    if not os.environ.get('DISPLAY'):
-        raise ValueError('DISPLAY is unset; run from a terminal in the affected desktop session')
+    global COLLECTOR_CONNECTION
+    connection, connection_note = desktop_connection()
     root = Path.home() / '.cache' / 'omd-focus-lock'
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     st = root.lstat()
@@ -381,6 +425,8 @@ def capture(duration=30):
         raise ValueError('capture directory must be a private owned directory (mode 0700), not a symlink')
     stamp = DT.datetime.now(DT.timezone.utc).strftime('%Y%m%dT%H%M%S.%fZ')
     log = Log(root / ('focus-lock-{}-{}.log'.format(stamp, uuid.uuid4().hex[:6])))
+    previous_connection = COLLECTOR_CONNECTION
+    COLLECTOR_CONNECTION = connection
     started = DT.datetime.now(DT.timezone.utc)
     deadline = time.monotonic() + duration
     observers = []
@@ -393,15 +439,28 @@ def capture(duration=30):
         log.write('capture', 'Read-only observations; GDB briefly pauses each verified viewer to attach/detach.\n'
                   'No viewer termination, input injection, settings/defaults changes, or credential-store reads.\n'
                   'Redaction is best effort outside the conservative environment allowlist; review before sharing.')
-        focus = focused_window()
-        log.write('initial focus', json.dumps({'focus_window': hex(focus) if focus else None}) + '\n' +
-                  command(['xprop', '-root', '_NET_ACTIVE_WINDOW']))
+        log.write('desktop connection (paths only; cookie contents never logged)', json.dumps(connection_note, indent=2))
+        try:
+            policy = (PROC/'sys/kernel/yama/ptrace_scope').read_text().strip()
+        except OSError:
+            policy = 'unavailable'
+        log.write('kernel.yama.ptrace_scope', policy + '; policy is observed, never changed.')
+        focus, target_note = capture_target()
+        log.write('initial focus / capture target', json.dumps(target_note, indent=2))
+        if not target_note['target_is_viewer']:
+            log.write('*** WARNING: TARGET IS NOT MARKDOWNVIEWER ***',
+                      'The lock may not be active, or a terminal took focus. Continuing capture and viewer discovery.')
+        if target_note['active_window'] != target_note['input_focus']:
+            log.write('focus disagreement', 'Active window and input focus differ; a viewer candidate is preferred.')
         if focus and focus > 1:
-            log.write('initial focused window properties', command(['xprop', '-id', hex(focus)]))
+            log.write('initial target window properties', command(['xprop', '-id', hex(focus)]))
+        input_focus = target_note['input_focus']
+        if input_focus and input_focus > 1 and input_focus != focus:
+            log.write('initial input-focus window properties', command(['xprop', '-id', hex(input_focus)]))
         specs = [('active-window spy', ['xprop', '-root', '-spy', '_NET_ACTIVE_WINDOW'])]
         if focus and focus > 1:
-            specs += [('focused-window xev', ['xev', '-id', hex(focus), '-event', 'focus', '-event', 'property']),
-                      ('focused-window ClientMessages', [sys.executable, '-I', '-B',
+            specs += [('target-window xev', ['xev', '-id', hex(focus), '-event', 'focus', '-event', 'property']),
+                      ('target-window ClientMessages', [sys.executable, '-I', '-B',
                           str(Path(__file__).resolve()), '--record-window', str(focus)])]
         else:
             log.write('observation gap', 'No ordinary focused X window; xev/ClientMessage observers not started.')
@@ -476,6 +535,7 @@ def capture(duration=30):
         log.write('partial capture ended' if partial else 'complete',
                   'No application-close, input-injection or defaults/settings-change command was issued.')
         log.close()
+        COLLECTOR_CONNECTION = previous_connection
     return log.path
 
 

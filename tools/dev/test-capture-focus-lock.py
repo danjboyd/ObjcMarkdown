@@ -23,6 +23,63 @@ class CaptureTests(unittest.TestCase):
         self.assertNotIn('hidden', json.dumps(result))
         self.assertEqual(result['CUSTOM'], '<redacted>')
 
+    def test_agent_connection_discovers_newest_owned_regular_auth(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            old = root/'.mutter-Xwaylandauth.old'; old.write_text('cookie-not-to-be-read')
+            new = root/'.mutter-Xwaylandauth.new'; new.write_text('cookie-not-to-be-read')
+            os.utime(old,ns=(1,1));os.utime(new,ns=(2,2))
+            (root/'.mutter-Xwaylandauth.link').symlink_to(new)
+            with patch.object(c.Path, 'read_text', side_effect=AssertionError('cookie content read')):
+                values, note = c.desktop_connection({'XDG_RUNTIME_DIR':str(root)})
+            self.assertEqual(values['DISPLAY'], ':0')
+            self.assertEqual(values['XAUTHORITY'], str(new))
+            self.assertNotIn('cookie-not-to-be-read', json.dumps(note))
+
+    def test_explicit_connection_is_preserved(self):
+        values, note = c.desktop_connection({'DISPLAY':':7','XAUTHORITY':'/fixture/auth'})
+        self.assertEqual(values['DISPLAY'], ':7')
+        self.assertEqual(values['XAUTHORITY'], '/fixture/auth')
+        self.assertEqual(note['auth_source'], 'environment')
+
+    def test_missing_auth_does_not_guess_another_users_runtime(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp);(root/'.mutter-Xwaylandauth.other').write_text('not-read')
+            with patch.object(c.os, 'getuid', return_value=os.getuid()+1):
+                values, _ = c.desktop_connection({'XDG_RUNTIME_DIR':str(root)})
+            self.assertEqual(values['XAUTHORITY'], '/dev/null')
+
+    def test_target_prefers_viewer_from_active_and_input_focus(self):
+        def tool(args, seconds=2):
+            if '-root' in args:return '_NET_ACTIVE_WINDOW(WINDOW): window id # 0x100'
+            return 'WM_CLASS(STRING) = "{}", "{}"'.format(
+                *(['MarkdownViewer']*2 if args[2]=='0x100' else ['Terminal']*2))
+        with patch.object(c, 'command', side_effect=tool), patch.object(c, 'focused_window', return_value=0x200):
+            target, note = c.capture_target()
+        self.assertEqual(target,0x100)
+        self.assertTrue(note['target_is_viewer'])
+        self.assertEqual(note['input_focus'],0x200)
+
+    def test_nonviewer_focus_warns_and_still_saves_capture(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp); tools=root/'bin';tools.mkdir();fake=tools/'fake.py'
+            fake.write_text(FAKE_TOOLS);fake.chmod(0o700)
+            for name in ['stdbuf','xprop','xev']:(tools/name).symlink_to(fake)
+            target=dict(input_focus=256,active_window=256,target=256,wm_class=['Terminal'],target_is_viewer=False)
+            env={'PATH':str(tools)+':/usr/bin:/bin','DISPLAY':':fixture'}
+            with patch.object(c.Path, 'home', return_value=root), \
+                 patch.object(c, 'desktop_connection', return_value=(env,{'source':'fixture'})), \
+                 patch.object(c, 'capture_target', return_value=(256,target)), \
+                 patch.object(c, 'discover_viewers', return_value={}), \
+                 patch.object(c, 'command', return_value='fixture'), \
+                 patch.object(c, 'tool_environment', return_value=env):
+                path = c.capture(.2)
+            text=path.read_text()
+            self.assertIn('WARNING: TARGET IS NOT MARKDOWNVIEWER', text)
+            self.assertIn('Continuing capture', text)
+            self.assertIn('[',text)
+            self.assertIn('complete',text)
+
     def test_commandline_redaction(self):
         args = ['viewer', '--password', 'hidden1', '--api-key=hidden2',
                 'https://user:hidden3@example.invalid/a?token=hidden4',
@@ -58,12 +115,12 @@ class CaptureTests(unittest.TestCase):
                 (p/'cmdline').write_bytes(b'MarkdownViewer.bin\0--token\0fixture-secret\0file.md\0')
                 (p/'environ').write_bytes(b'DISPLAY=:fixture\0PASSWORD=fixture-secret\0UNKNOWN=fixture-secret\0')
             with patch.object(c, 'PROC', proc), patch.object(c.Path, 'home', return_value=root), \
-                 patch.dict(os.environ, {'PATH':str(tools)+':/usr/bin:/bin', 'DISPLAY':':fixture'}):
+                 patch.dict(os.environ, {'PATH':str(tools)+':/usr/bin:/bin', 'DISPLAY':':fixture', 'XAUTHORITY':str(root/'unused-auth')}):
                 path = c.capture(1)
             text = path.read_text()
             self.assertNotIn('fixture-secret', text)
-            for section in ['initial focus','focused window properties','active-window spy',
-                            'focused-window xev','ClientMessages','viewer 111','viewer 222',
+            for section in ['initial focus','target window properties','active-window spy',
+                            'target-window xev','ClientMessages','viewer 111','viewer 222',
                             'all-thread backtrace','user journal','complete']:
                 self.assertIn(section, text)
             self.assertEqual(len(list(path.parent.iterdir())), 1)
@@ -100,6 +157,23 @@ class CaptureTests(unittest.TestCase):
                 def write(self, *args): pass
             c.snapshot(42, {'identity':(os.getuid(),'old','/pkg/MarkdownViewer.bin'), 'windows':['0x10']}, Sink())
             tool.assert_not_called()
+
+    def test_ptrace_denial_is_plain_and_never_changes_policy(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp); p=root/'42';p.mkdir()
+            (p/'cmdline').write_bytes(b'MarkdownViewer.bin\0')
+            (p/'environ').write_bytes(b'DISPLAY=:fixture\0')
+            lines=[]
+            class Sink:
+                def write(self,*args):lines.append(' '.join(map(str,args)))
+            ident=(os.getuid(),'start','/fixture/MarkdownViewer.bin')
+            with patch.object(c,'PROC',root),patch.object(c,'identity',return_value=ident), \
+                 patch.object(c,'command',return_value='ptrace: Operation not permitted.') as tool:
+                c.snapshot(42,{'identity':ident,'windows':['0x100']},Sink())
+            self.assertIn('GDB ATTACH REFUSED',' '.join(lines))
+            self.assertIn('no escalation or policy change',' '.join(lines))
+            self.assertEqual(tool.call_count,1)
+            self.assertEqual(tool.call_args[0][0][0],'gdb')
 
     def test_all_tool_output_is_redacted_before_disk_and_file_private(self):
         with tempfile.TemporaryDirectory() as tmp:

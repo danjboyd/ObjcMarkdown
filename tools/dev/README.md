@@ -74,10 +74,15 @@ Drive it with `xdotool` (`export DISPLAY=$(cat $OMD_UI_WORK/display)`).
 
 ## Capture a real desktop focus lock (#404)
 
-This is the exception to the private-display scripts above: **you run it from
-an existing terminal in the affected GNOME Wayland/Xwayland desktop**, while
-MarkdownViewer holds focus. Do not run it through `ui-session.sh` or `ui-launch.sh`.
-No reproduction, input injection, app launch or recovery action is performed.
+This is the exception to the private-display scripts above. **When it locks,
+Dan tells objcmarkdown-lead or markdown-viewer-linux; an agent session on the
+laptop runs the command in the background while Dan keeps clicking other
+windows.** The collector does not need a terminal that can receive keystrokes.
+It must not be run on the real desktop until Dan reports the lock and asks for
+that capture. The secondary path is Dan running it himself, only if a terminal
+still takes keystrokes. Do not use `ui-session.sh` or `ui-launch.sh`: those would
+observe a different session. No reproduction, input injection, app launch or
+recovery action is performed.
 
 ```sh
 tools/dev/capture-focus-lock.sh
@@ -90,9 +95,20 @@ with mode 0600, refusing symlinks. No raw intermediate logs are written. The fin
 journal/backtrace collection can add a few seconds. `--duration 10` shortens the
 observation window; `--help` does not contact a display.
 
+For a background agent with no display environment, DISPLAY defaults to `:0`.
+If XAUTHORITY is missing, the newest owned regular `.mutter-Xwaylandauth.*` in
+XDG_RUNTIME_DIR is selected (runtime fallback: `/run/user/<uid>`). Only file
+metadata is inspected; cookie contents are not logged. Explicit values are
+preserved, and the log records which display/auth paths and discovery sources
+were used. This is a discovery heuristic, not proof that the pair belongs to the
+intended desktop; connection errors are retained without changing anything.
+The target is selected from active/input focus, preferring a MarkdownViewer
+WM_CLASS candidate. If neither is a viewer, a prominent warning is written and
+capture continues: the lock may have ended or a terminal may have taken focus.
+
 The log contains initial and sampled `_NET_ACTIVE_WINDOW`/X input focus and
 pointer location,
-properties of the initially focused window, a root `xprop -spy` stream, and
+properties of the initial target and input-focus windows, a root `xprop -spy` stream, and
 `xev -id ... -event focus -event property` for that original window. It continues
 watching that window even if focus changes. A separate **passive X RECORD**
 observer captures ClientMessages delivered to it, including `WM_TAKE_FOCUS`.
@@ -114,7 +130,12 @@ attaching; it then detaches. This pause can affect timing. It uses no inferior
 calls, breakpoints, continuation,
 user init files, auto-loaded scripts or network symbol lookup. At deadlines the
 script interrupts only the collector subprocesses it created, not window PIDs.
-No sudo, ptrace-policy changes, installs or automatic upload are attempted.
+GDB attach requires `kernel.yama.ptrace_scope` and other permissions to allow
+same-user attachment (for example scope 0, or an existing ptrace exception).
+The current policy is recorded; a refused attach is labelled **GDB ATTACH
+REFUSED**, and other evidence collection continues. The script never changes
+this policy or escalates privileges. No sudo, installs or automatic upload are
+attempted.
 
 Environment values outside an explicit diagnostic allowlist are redacted before
 writing, including AIManager/token/auth/keyring-related values. Command lines,
