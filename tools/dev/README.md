@@ -72,6 +72,69 @@ Drive it with `xdotool` (`export DISPLAY=$(cat $OMD_UI_WORK/display)`).
   stops any `ibus-*` with the session's runtime directory; your desktop's
   ibus is never touched.
 
+## Capture a real desktop focus lock (#404)
+
+This is the exception to the private-display scripts above: **you run it from
+an existing terminal in the affected GNOME Wayland/Xwayland desktop**, while
+MarkdownViewer holds focus. Do not run it through `ui-session.sh` or `ui-launch.sh`.
+No reproduction, input injection, app launch or recovery action is performed.
+
+```sh
+tools/dev/capture-focus-lock.sh
+```
+
+Click another window while it observes for about 30 seconds. It prints one file
+path at the end, under `~/.cache/omd-focus-lock/`, with a UTC timestamp and unique
+suffix. The directory must be owned/private (0700); each log is created exclusively
+with mode 0600, refusing symlinks. No raw intermediate logs are written. The final
+journal/backtrace collection can add a few seconds. `--duration 10` shortens the
+observation window; `--help` does not contact a display.
+
+The log contains initial and sampled `_NET_ACTIVE_WINDOW`/X input focus and
+pointer location,
+properties of the initially focused window, a root `xprop -spy` stream, and
+`xev -id ... -event focus -event property` for that original window. It continues
+watching that window even if focus changes. A separate **passive X RECORD**
+observer captures ClientMessages delivered to it, including `WM_TAKE_FOCUS`.
+`xev -id` alone cannot reliably see messages sent directly to the owning client.
+If RECORD or its library is unavailable, the log explicitly records that gap;
+the script does not enable extensions or change server settings.
+
+Viewer processes are discovered from managed X windows' exact `WM_CLASS` and
+`_NET_WM_PID`, never `pgrep`/process-name searches. A same-user executable identity
+and process start time are checked before collecting `/proc` command line and
+environment or attaching GDB. `_NET_WM_PID` is client-supplied, not independent
+server PID proof. A process without a matching managed X window cannot be found
+this way. Every discovered process gets a bounded all-thread backtrace attempt;
+permissions failures, exit/reuse races and unavailable tools are recorded.
+
+There are **no viewer kills, focus changes, defaults writes or settings changes**.
+GDB's requested read-only backtrace does briefly pause the verified viewer while
+attaching; it then detaches. This pause can affect timing. It uses no inferior
+calls, breakpoints, continuation,
+user init files, auto-loaded scripts or network symbol lookup. At deadlines the
+script interrupts only the collector subprocesses it created, not window PIDs.
+No sudo, ptrace-policy changes, installs or automatic upload are attempted.
+
+Environment values outside an explicit diagnostic allowlist are redacted before
+writing, including AIManager/token/auth/keyring-related values. Command lines,
+backtraces and the bounded user-journal excerpt also receive best-effort secret
+redaction. These sources can contain private filenames or unrecognized secrets:
+**review the log before sharing; do not attach it directly to a public issue**.
+Credential files, keyrings and Secret Service stores are never opened.
+
+Requires Python 3, `xprop`, `xev`, `xdotool`, `xwininfo`, `stdbuf`, `gdb` and
+`journalctl`; ClientMessage capture additionally uses libX11/libXtst and the
+server's RECORD extension. Missing facilities produce diagnostic gaps. The entry
+script uses `capture-focus-lock.py` beside it, so keep both files together.
+
+Run its desktop-free fixture tests with:
+
+```sh
+python3 tools/dev/test-capture-focus-lock.py
+python3 tools/dev/test-capture-focus-record.py  # optional authenticated private Xvfb integration
+```
+
 ## Mixed line endings
 
 `ObjcMarkdown/OMMarkdownRenderer.m`, `ObjcMarkdownTests/OMMarkdownRendererTests.m`,
