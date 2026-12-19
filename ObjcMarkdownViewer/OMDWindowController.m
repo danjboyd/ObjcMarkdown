@@ -7952,8 +7952,9 @@ static CGFloat OMDOutlinePanelWidth(NSRect bounds)
         return (NSString *)value;
     }
 
-    // Fall back to any older app-domain value so existing local settings
-    // still appear in the UI until they are rewritten into the global domain.
+    // Otherwise the theme in use: an older app-domain value, which stays
+    // until the theme is chosen again, or the one the app registers when
+    // nothing is chosen (OMDEnsureDefaultPreferences in main.m).
     value = [defaults objectForKey:OMDThemeDefaultsKey];
     if ([value isKindOfClass:[NSString class]] && [(NSString *)value length] > 0) {
         return (NSString *)value;
