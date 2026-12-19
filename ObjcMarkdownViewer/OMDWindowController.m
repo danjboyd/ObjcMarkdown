@@ -7977,6 +7977,16 @@ static CGFloat OMDOutlinePanelWidth(NSRect bounds)
         globalDomain = [NSMutableDictionary dictionary];
     }
 
+    // The theme takes effect on the next launch (#370). GSTheme follows the
+    // defaults and would switch the running app as soon as GSTheme changes,
+    // half way: the new theme draws the controls while the header bar and
+    // decorations set up at launch stay. Stop it following them, for the
+    // app's life, before the first write; a later write of any other
+    // setting would otherwise switch it too, since the name still differs.
+    [[NSNotificationCenter defaultCenter] removeObserver:[GSTheme class]
+                                                    name:NSUserDefaultsDidChangeNotification
+                                                  object:nil];
+
     // Remove any app-local copy so GSTheme resolves consistently from the
     // same global domain GNUstep's own preferences pane uses.
     [defaults removeObjectForKey:OMDThemeDefaultsKey];
