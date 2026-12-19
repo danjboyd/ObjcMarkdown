@@ -73,3 +73,22 @@ void OMDRemoveRetiredDefaults(void)
         }
     }
 }
+
+NSDictionary *OMDGNUstepFallbackDefaults(NSString *preferredTheme)
+{
+    NSMutableDictionary *values = [NSMutableDictionary dictionary];
+    if ([preferredTheme length] > 0) {
+        [values setObject:preferredTheme forKey:@"GSTheme"];
+    }
+    [values setObject:@"NSWindows95InterfaceStyle" forKey:@"NSMenuInterfaceStyle"];
+    [values setObject:@"Default" forKey:@"GSWindowDecoration"];
+    [values setObject:[NSNumber numberWithBool:YES] forKey:@"GSBackChecksOffsetsWithoutNetRequests"];
+    [values setObject:[NSNumber numberWithBool:YES] forKey:@"GSBackChecksOffsetsOnScreen"];
+    [values setObject:[NSNumber numberWithBool:YES] forKey:@"GSSuppressAppIcon"];
+    return values;
+}
+
+void OMDRegisterGNUstepFallbackDefaults(NSUserDefaults *defaults, NSString *preferredTheme)
+{
+    [defaults registerDefaults:OMDGNUstepFallbackDefaults(preferredTheme)];
+}

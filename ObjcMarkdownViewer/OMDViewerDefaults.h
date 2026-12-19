@@ -50,3 +50,16 @@ OMDSplitSyncMode OMDSplitSyncModeFromInteger(NSInteger value);
 
 // Removes settings of features that no longer exist.
 void OMDRemoveRetiredDefaults(void);
+
+// GNUstep's own defaults the app wants when nobody has chosen otherwise:
+// the theme (preferredTheme, if any), the Windows 95 menu style, the
+// window decoration, the backend's offset checks and no app icon.
+NSDictionary *OMDGNUstepFallbackDefaults(NSString *preferredTheme);
+
+// Registers OMDGNUstepFallbackDefaults() in the registration domain, so a
+// value in the user's or GNUstep's global defaults (a theme chosen in
+// Preferences or in GNUstep's own preferences) wins, and nothing is
+// written: the global domain is shared with every GNUstep app (#335).
+// Call it before NSApplication starts, which reads the theme and the menu
+// style.
+void OMDRegisterGNUstepFallbackDefaults(NSUserDefaults *defaults, NSString *preferredTheme);

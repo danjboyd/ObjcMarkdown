@@ -3,20 +3,10 @@
 
 #import "OMDAppDelegate.h"
 
+#import "OMDViewerDefaults.h"
+
 #if defined(_WIN32)
-static NSString * const OMDMathRenderingPolicyDefaultsKey = @"ObjcMarkdownMathRenderingPolicy";
 static NSInteger const OMDMathRenderingPolicyExternalToolsValue = 2;
-#endif
-// GNUstep's global defaults (theme, menu style, window decoration). On
-// macOS NSGlobalDomain is the system's, shared with every app, and none of
-// these keys mean anything there, so nothing is written.
-#if defined(GNUSTEP)
-static NSString * const OMDMenuInterfaceStyleDefaultsKey = @"NSMenuInterfaceStyle";
-static NSString * const OMDWindowDecorationDefaultsKey = @"GSWindowDecoration";
-static NSString * const OMDBackChecksOffsetsWithoutNetRequestsDefaultsKey = @"GSBackChecksOffsetsWithoutNetRequests";
-static NSString * const OMDBackChecksOffsetsOnScreenDefaultsKey = @"GSBackChecksOffsetsOnScreen";
-static NSString * const OMDSuppressAppIconDefaultsKey = @"GSSuppressAppIcon";
-static NSString * const OMDThemeDefaultsKey = @"GSTheme";
 #endif
 
 static NSString *OMDApplicationName(void)
@@ -70,23 +60,6 @@ static NSString *OMDWindowsInstallRoot(void)
 
     return [[[executablePath stringByDeletingLastPathComponent]
         stringByDeletingLastPathComponent] stringByDeletingLastPathComponent];
-}
-
-static NSString *OMDWindowsBundledDefaultsToolPath(void)
-{
-    NSString *bundleRoot = OMDWindowsInstallRoot();
-    NSArray *relativePaths = [NSArray arrayWithObjects:
-        @"runtime\\bin\\defaults.exe",
-        @"clang64\\bin\\defaults.exe",
-        nil];
-
-    for (NSString *relativePath in relativePaths) {
-        NSString *defaultsPath = [bundleRoot stringByAppendingPathComponent:relativePath];
-        if ([[NSFileManager defaultManager] isExecutableFileAtPath:defaultsPath]) {
-            return defaultsPath;
-        }
-    }
-    return @"defaults.exe";
 }
 
 static BOOL OMDWindowsThemeBundleExistsInDirectory(NSString *themesRoot, NSString *themeName)
@@ -169,82 +142,14 @@ static BOOL OMDWindowsBundledExternalMathToolchainAvailable(void)
             OMDWindowsBundledExecutableExists(@"clang64\\texlive\\TinyTeX\\bin\\windows\\dvipng.exe"));
 }
 
-static void OMDEnsureWindowsMenuInterfaceStyle(void)
-{
-    NSTask *task = [[[NSTask alloc] init] autorelease];
-    @try {
-        [task setLaunchPath:OMDWindowsBundledDefaultsToolPath()];
-        [task setArguments:[NSArray arrayWithObjects:@"write",
-                                                     @"NSGlobalDomain",
-                                                     @"NSMenuInterfaceStyle",
-                                                     @"NSWindows95InterfaceStyle",
-                                                     nil]];
-        [task launch];
-        [task waitUntilExit];
-        OMDStartupTrace([NSString stringWithFormat:@"menu style fallback exit=%d",
-                                                   [task terminationStatus]]);
-    } @catch (id exception) {
-        OMDStartupTrace([NSString stringWithFormat:@"menu style fallback threw class=%@ description=%@",
-                                                   NSStringFromClass([exception class]),
-                                                   exception]);
-    }
-}
-
 static void OMDEnsureWindowsDefaultPreferences(void)
 {
     NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
-    NSDictionary *globalDomain = [defaults persistentDomainForName:NSGlobalDomain];
-    NSMutableDictionary *updatedGlobalDomain = nil;
-    BOOL changed = NO;
-    id value = nil;
-
-    if (globalDomain != nil) {
-        updatedGlobalDomain = [[globalDomain mutableCopy] autorelease];
-    } else {
-        updatedGlobalDomain = [NSMutableDictionary dictionary];
-    }
-
-    value = [globalDomain objectForKey:OMDThemeDefaultsKey];
-    if (![value isKindOfClass:[NSString class]] || [(NSString *)value length] == 0) {
-        NSString *preferredTheme = OMDPreferredThemeName();
-        if (preferredTheme != nil && [preferredTheme length] > 0) {
-            [updatedGlobalDomain setObject:preferredTheme forKey:OMDThemeDefaultsKey];
-            changed = YES;
-        }
-    }
-
-    value = [defaults objectForKey:OMDMathRenderingPolicyDefaultsKey];
+    id value = [defaults objectForKey:OMDMathRenderingPolicyDefaultsKey];
     if ((value == nil || ![value respondsToSelector:@selector(integerValue)]) &&
         OMDWindowsBundledExternalMathToolchainAvailable()) {
         [defaults setInteger:OMDMathRenderingPolicyExternalToolsValue
                       forKey:OMDMathRenderingPolicyDefaultsKey];
-        changed = YES;
-    }
-
-    value = [globalDomain objectForKey:OMDMenuInterfaceStyleDefaultsKey];
-    if (![value isKindOfClass:[NSString class]] || [(NSString *)value length] == 0) {
-        [updatedGlobalDomain setObject:@"NSWindows95InterfaceStyle"
-                                forKey:OMDMenuInterfaceStyleDefaultsKey];
-        changed = YES;
-    }
-
-    if (changed) {
-        [defaults setPersistentDomain:updatedGlobalDomain forName:NSGlobalDomain];
-    }
-
-    value = [defaults objectForKey:OMDMenuInterfaceStyleDefaultsKey];
-    if (![value isKindOfClass:[NSString class]] || [(NSString *)value length] == 0) {
-        [defaults setObject:@"NSWindows95InterfaceStyle" forKey:OMDMenuInterfaceStyleDefaultsKey];
-        changed = YES;
-    }
-
-    if (changed) {
-        [defaults synchronize];
-    }
-
-    value = [[defaults persistentDomainForName:NSGlobalDomain] objectForKey:OMDMenuInterfaceStyleDefaultsKey];
-    if (![value isKindOfClass:[NSString class]] || [(NSString *)value length] == 0) {
-        OMDEnsureWindowsMenuInterfaceStyle();
         [defaults synchronize];
     }
 
@@ -257,68 +162,15 @@ static void OMDEnsureWindowsDefaultPreferences(void)
 }
 #endif
 
+// GNUstep's theme, menu style, decoration, offset checks and app icon,
+// registered rather than written: the global domain is every GNUstep
+// app's, so writing there changed other apps too (#335). A theme chosen in
+// Preferences (which writes the global GSTheme, like GNUstep's own
+// preferences) or anywhere else still wins over these.
 static void OMDEnsureDefaultPreferences(void)
 {
-    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
-    NSDictionary *globalDomain = [defaults persistentDomainForName:NSGlobalDomain];
-    NSMutableDictionary *updatedGlobalDomain = nil;
-    BOOL changed = NO;
-    id value = nil;
-
-    if (globalDomain != nil) {
-        updatedGlobalDomain = [[globalDomain mutableCopy] autorelease];
-    } else {
-        updatedGlobalDomain = [NSMutableDictionary dictionary];
-    }
-
-    value = [globalDomain objectForKey:OMDThemeDefaultsKey];
-    if (![value isKindOfClass:[NSString class]] || [(NSString *)value length] == 0) {
-        NSString *preferredTheme = OMDPreferredThemeName();
-        if (preferredTheme != nil && [preferredTheme length] > 0) {
-            [updatedGlobalDomain setObject:preferredTheme forKey:OMDThemeDefaultsKey];
-            changed = YES;
-        }
-    }
-
-    value = [globalDomain objectForKey:OMDMenuInterfaceStyleDefaultsKey];
-    if (![value isKindOfClass:[NSString class]] || [(NSString *)value length] == 0) {
-        [updatedGlobalDomain setObject:@"NSWindows95InterfaceStyle"
-                                forKey:OMDMenuInterfaceStyleDefaultsKey];
-        changed = YES;
-    }
-
-    value = [globalDomain objectForKey:OMDWindowDecorationDefaultsKey];
-    if (![value isKindOfClass:[NSString class]] || [(NSString *)value length] == 0) {
-        [updatedGlobalDomain setObject:@"Default" forKey:OMDWindowDecorationDefaultsKey];
-        changed = YES;
-    }
-
-    value = [globalDomain objectForKey:OMDBackChecksOffsetsWithoutNetRequestsDefaultsKey];
-    if (![value isKindOfClass:[NSNumber class]]) {
-        [updatedGlobalDomain setObject:[NSNumber numberWithBool:YES]
-                                forKey:OMDBackChecksOffsetsWithoutNetRequestsDefaultsKey];
-        changed = YES;
-    }
-
-    value = [globalDomain objectForKey:OMDBackChecksOffsetsOnScreenDefaultsKey];
-    if (![value isKindOfClass:[NSNumber class]]) {
-        [updatedGlobalDomain setObject:[NSNumber numberWithBool:YES]
-                                forKey:OMDBackChecksOffsetsOnScreenDefaultsKey];
-        changed = YES;
-    }
-
-    value = [globalDomain objectForKey:OMDSuppressAppIconDefaultsKey];
-    if (![value isKindOfClass:[NSNumber class]]) {
-        [updatedGlobalDomain setObject:[NSNumber numberWithInt:1]
-                                forKey:OMDSuppressAppIconDefaultsKey];
-        changed = YES;
-    }
-
-    if (changed) {
-        [defaults setPersistentDomain:updatedGlobalDomain forName:NSGlobalDomain];
-        [defaults synchronize];
-    }
-
+    OMDRegisterGNUstepFallbackDefaults([NSUserDefaults standardUserDefaults],
+                                       OMDPreferredThemeName());
 #if defined(_WIN32)
     OMDEnsureWindowsDefaultPreferences();
 #endif
