@@ -864,6 +864,52 @@ static BOOL OMDMathToolchainAvailable(void)
     }
 }
 
+// Display math is centred in the text container (#371: it drew flush
+// right on Linux). Lays out the issue's example in a plain container and
+// checks where the formula's glyphs land, not just the attribute.
+- (void)testDisplayMathIsCentredWhenLaidOut
+{
+    OMMarkdownRenderer *renderer = [[[OMMarkdownRenderer alloc] init] autorelease];
+    NSString *markdown = @"Inline $E = mc^2$ here.\n\n$$x^2 + y^2 = z^2$$";
+    NSAttributedString *rendered = [renderer attributedStringFromMarkdown:markdown];
+    XCTAssertNotNil(rendered);
+    if ([rendered containsAttachments]) {
+        return;
+    }
+    NSString *text = [rendered string];
+    NSRange formula = [text rangeOfString:@"= z"];
+    XCTAssertTrue(formula.location != NSNotFound, @"%@", text);
+    if (formula.location == NSNotFound) {
+        return;
+    }
+    NSRange paragraph = [text paragraphRangeForRange:formula];
+    NSString *line = [[text substringWithRange:paragraph]
+        stringByTrimmingCharactersInSet:[NSCharacterSet newlineCharacterSet]];
+    NSParagraphStyle *style = [rendered attribute:NSParagraphStyleAttributeName
+                                          atIndex:paragraph.location
+                                   effectiveRange:NULL];
+    XCTAssertEqual([style alignment], NSCenterTextAlignment);
+
+    CGFloat width = 600.0;
+    NSTextStorage *storage = [[[NSTextStorage alloc] initWithAttributedString:rendered] autorelease];
+    NSLayoutManager *layoutManager = [[[NSLayoutManager alloc] init] autorelease];
+    NSTextContainer *container = [[[NSTextContainer alloc] initWithContainerSize:NSMakeSize(width, 1.0e7)] autorelease];
+    [container setLineFragmentPadding:0.0];
+    [layoutManager addTextContainer:container];
+    [storage addLayoutManager:layoutManager];
+
+    NSRange lineRange = NSMakeRange(paragraph.location, [line length]);
+    NSRange glyphs = [layoutManager glyphRangeForCharacterRange:lineRange actualCharacterRange:NULL];
+    NSRect bounds = [layoutManager boundingRectForGlyphRange:glyphs inTextContainer:container];
+    CGFloat left = NSMinX(bounds) - [style headIndent];
+    CGFloat right = (width + ([style tailIndent] <= 0.0 ? [style tailIndent] : [style tailIndent] - width)) - NSMaxX(bounds);
+    XCTAssertTrue(NSWidth(bounds) > 0.0 && NSWidth(bounds) < width / 2.0,
+                  @"formula %@ laid out %@", line, NSStringFromRect(bounds));
+    XCTAssertEqualWithAccuracy(left, right, 4.0,
+                               @"formula %@ at %@ in a %.0f-point container (head indent %.1f, tail indent %.1f)",
+                               line, NSStringFromRect(bounds), width, [style headIndent], [style tailIndent]);
+}
+
 - (void)testCurrencyTextIsNotParsedAsMath
 {
     OMMarkdownRenderer *renderer = [[[OMMarkdownRenderer alloc] init] autorelease];
