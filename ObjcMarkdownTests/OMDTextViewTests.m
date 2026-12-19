@@ -260,6 +260,63 @@
     XCTAssertEqual([textView linkedObjectIndex], (NSUInteger)NSNotFound);
 }
 
+// Display math is centred in the preview text view set up as the app sets
+// it up (#371: flush right on Linux): the inset, no padding, a container of
+// the layout width the renderer is given, and the asynchronous math the app
+// renders with.
+- (void)testDisplayMathIsCentredInAPreviewLikeTheApps
+{
+    CGFloat layoutWidth = 600.0;
+    NSSize inset = NSMakeSize(20.0, 18.0);
+    OMMarkdownRenderer *renderer = [[[OMMarkdownRenderer alloc] init] autorelease];
+    [renderer setAsynchronousMathGenerationEnabled:YES];
+    [renderer setAllowTableHorizontalOverflow:NO];
+    [renderer setCollectsSourceBlockDescriptors:YES];
+    [renderer setZoomScale:1.0];
+    [renderer setLayoutWidth:layoutWidth];
+    NSAttributedString *rendered =
+        [renderer attributedStringFromMarkdown:@"Inline $E = mc^2$ here.\n\n$$x^2 + y^2 = z^2$$\n"];
+    if ([rendered containsAttachments]) {
+        return;
+    }
+
+    NSRect frame = NSMakeRect(0.0, 0.0, layoutWidth + inset.width * 2.0 + 2.0, 800.0);
+    OMDTextView *textView = [[[OMDTextView alloc] initWithFrame:frame] autorelease];
+    [textView setRichText:YES];
+    [textView setDrawsBackground:NO];
+    [textView setTextContainerInset:inset];
+    NSTextContainer *container = [textView textContainer];
+    [container setLineFragmentPadding:0.0];
+    [container setWidthTracksTextView:NO];
+    [container setHeightTracksTextView:NO];
+    [container setContainerSize:NSMakeSize(layoutWidth, FLT_MAX)];
+    [[textView textStorage] setAttributedString:rendered];
+    NSLayoutManager *layoutManager = [textView layoutManager];
+    [layoutManager ensureLayoutForTextContainer:container];
+
+    NSString *text = [[textView textStorage] string];
+    NSRange formula = [text rangeOfString:@"= z"];
+    XCTAssertTrue(formula.location != NSNotFound, @"%@", text);
+    if (formula.location == NSNotFound) {
+        return;
+    }
+    NSRange paragraph = [text paragraphRangeForRange:formula];
+    NSString *line = [[text substringWithRange:paragraph]
+        stringByTrimmingCharactersInSet:[NSCharacterSet newlineCharacterSet]];
+    NSRange glyphs = [layoutManager glyphRangeForCharacterRange:NSMakeRange(paragraph.location, [line length])
+                                           actualCharacterRange:NULL];
+    NSRect bounds = [layoutManager boundingRectForGlyphRange:glyphs inTextContainer:container];
+    NSRect lineFragment = [layoutManager lineFragmentRectForGlyphAtIndex:glyphs.location effectiveRange:NULL];
+    NSParagraphStyle *style = [[textView textStorage] attribute:NSParagraphStyleAttributeName
+                                                        atIndex:paragraph.location
+                                                 effectiveRange:NULL];
+    XCTAssertEqualWithAccuracy(NSMidX(bounds), layoutWidth / 2.0, 4.0,
+                               @"formula %@ at %@, line fragment %@, alignment %ld, head %.1f tail %.1f, container %@",
+                               line, NSStringFromRect(bounds), NSStringFromRect(lineFragment),
+                               (long)[style alignment], [style headIndent], [style tailIndent],
+                               NSStringFromSize([container containerSize]));
+}
+
 // A text view showing text, with strikethrough over the given ranges.
 - (OMDTextView *)textViewWithText:(NSString *)text struckRanges:(NSArray *)ranges width:(CGFloat)width
 {
