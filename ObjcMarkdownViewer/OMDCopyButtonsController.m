@@ -272,6 +272,16 @@ static const NSTimeInterval OMDCopyFeedbackDisplayInterval = 0.95;
         [button setButtonType:NSMomentaryChangeButton];
         [button setBordered:NO];
         [button setToolTip:toolTip];
+        // The image has no words: name the button for assistive technology.
+#if defined(GNUSTEP)
+        if ([button respondsToSelector:@selector(setAccessibilityLabel:)]) {
+            [button performSelector:@selector(setAccessibilityLabel:) withObject:toolTip];
+        }
+#else
+        [button setAccessibilityLabel:toolTip];
+        [button setAccessibilityElement:YES];
+        [button setAccessibilityRole:NSAccessibilityButtonRole];
+#endif
         id buttonCell = [button cell];
         if (buttonCell != nil && [buttonCell respondsToSelector:@selector(setImageScaling:)]) {
             [buttonCell setImageScaling:NSImageScaleNone];
