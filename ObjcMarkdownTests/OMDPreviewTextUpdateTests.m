@@ -121,8 +121,8 @@ static OMRenderedObject *OMDObjectNearText(NSAttributedString *string, NSString 
     [_editedRanges addObject:[NSValue valueWithRange:[[notification object] editedRange]]];
 }
 
-// A width changes only the rules under the headings (#318). Editing the
-// span from the first to the last would lay out the text between them again.
+// OMDParagraphEnd finds the same paragraph ends as searching for a newline
+// (#354), across CRLF, Unicode, trailing newlines and the scan's buffer edges.
 - (void)testParagraphEndsMatchSearchingForNewlines
 {
     NSMutableArray *cases = [NSMutableArray arrayWithObjects:
@@ -153,6 +153,8 @@ static OMRenderedObject *OMDObjectNearText(NSAttributedString *string, NSString 
     XCTAssertEqual(OMDParagraphEnd(@"abc", 3, 3), (NSUInteger)3);
 }
 
+// A width changes only the rules under the headings (#318). Editing the
+// span from the first to the last would lay out the text between them again.
 - (void)testWidthChangeEditsOnlyTheChangedParagraphs
 {
     NSString *markdown = @"# One\n\nBody one.\n\n# Two\n\nBody two.\n\n# Three\n\nBody three.\n";

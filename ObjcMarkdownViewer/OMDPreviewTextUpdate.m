@@ -360,8 +360,6 @@ static BOOL OMDParagraphUnchanged(NSAttributedString *current,
     return YES;
 }
 
-// The changed paragraphs within range, which holds the same characters in
-// current and rendered, as NSValues; neighbours are joined.
 NSUInteger OMDParagraphEnd(NSString *text, NSUInteger index, NSUInteger limit)
 {
     // Not rangeOfString: on GNUstep its cost grows with the range searched,
@@ -381,6 +379,8 @@ NSUInteger OMDParagraphEnd(NSString *text, NSUInteger index, NSUInteger limit)
     return limit;
 }
 
+// The changed paragraphs within range, which holds the same characters in
+// current and rendered, as NSValues; neighbours are joined.
 static NSArray *OMDChangedParagraphs(NSAttributedString *current,
                                      NSAttributedString *rendered,
                                      NSRange range,
