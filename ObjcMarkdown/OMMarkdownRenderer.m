@@ -543,6 +543,106 @@ static void OMRenderBlocks(cmark_node *node,
                            const OMRenderContext *renderContext);
 
 
+// The user data of the links back from a note to its references, which
+// OMPrepareFootnotes adds: not part of the note's Markdown.
+static char OMFootnoteBackLinkMarker;
+
+static BOOL OMMarksStructure(const OMRenderContext *renderContext)
+{
+    return renderContext != NULL && renderContext->marksMarkdownStructure;
+}
+
+static NSString *OMFootnoteLabel(cmark_node *definition);
+
+// The quote, list item or footnote a node is, once per node per render.
+static OMMarkdownContainer *OMStructureContainerForNode(cmark_node *node, const OMRenderContext *renderContext)
+{
+    NSValue *key = [NSValue valueWithPointer:node];
+    OMMarkdownContainer *container = [renderContext->structureContainers objectForKey:key];
+    if (container != nil) {
+        return container;
+    }
+    cmark_node_type type = cmark_node_get_type(node);
+    if (type == CMARK_NODE_BLOCK_QUOTE) {
+        container = [[[OMMarkdownContainer alloc] init] autorelease];
+        container->kind = OMMarkdownContainerQuote;
+    } else if (type == CMARK_NODE_ITEM) {
+        container = [[[OMMarkdownContainer alloc] init] autorelease];
+        container->kind = OMMarkdownContainerListItem;
+        cmark_node *list = cmark_node_parent(node);
+        container->ordered = (list != NULL && cmark_node_get_list_type(list) == CMARK_ORDERED_LIST);
+        container->delimiter = (list != NULL && cmark_node_get_list_delim(list) == CMARK_PAREN_DELIM) ? ')' : '.';
+        container->tight = (list != NULL && cmark_node_get_list_tight(list)) ? YES : NO;
+        NSInteger number = list != NULL ? cmark_node_get_list_start(list) : 1;
+        cmark_node *previous = cmark_node_previous(node);
+        for (; previous != NULL; previous = cmark_node_previous(previous)) {
+            number += 1;
+        }
+        container->number = number;
+        if (list != NULL) {
+            // Not an NSValue: those keys are the containers'.
+            NSString *listKey = [NSString stringWithFormat:@"list %p", (void *)list];
+            id token = [renderContext->structureContainers objectForKey:listKey];
+            if (token == nil) {
+                token = [[[NSObject alloc] init] autorelease];
+                [renderContext->structureContainers setObject:token forKey:listKey];
+            }
+            container->list = [token retain];
+        }
+        if (OMGFMNodeIsTaskItem(node)) {
+            container->task = cmark_gfm_extensions_get_tasklist_item_checked(node)
+                ? OMMarkdownTaskChecked : OMMarkdownTaskUnchecked;
+        }
+    } else if (type == CMARK_NODE_FOOTNOTE_DEFINITION) {
+        container = [[[OMMarkdownContainer alloc] init] autorelease];
+        container->kind = OMMarkdownContainerFootnote;
+        NSString *label = OMFootnoteLabel(node);
+        container->label = [(label != nil ? label : @"") copy];
+    } else {
+        return nil;
+    }
+    [renderContext->structureContainers setObject:container forKey:key];
+    return container;
+}
+
+// Records that the output from start on is one leaf block (a paragraph, a
+// heading ...), inside the containers its node is in.
+static void OMMarkLeafBlock(cmark_node *node,
+                            OMMarkdownBlockKind kind,
+                            NSUInteger start,
+                            NSMutableAttributedString *output,
+                            const OMRenderContext *renderContext)
+{
+    if (!OMMarksStructure(renderContext) || [output length] <= start) {
+        return;
+    }
+    OMMarkdownBlock *block = [[[OMMarkdownBlock alloc] init] autorelease];
+    block->kind = kind;
+    if (kind == OMMarkdownBlockHeading) {
+        block->headingLevel = cmark_node_get_heading_level(node);
+    } else if (kind == OMMarkdownBlockCode) {
+        const char *info = cmark_node_get_fence_info(node);
+        if (info != NULL && info[0] != '\0') {
+            block->info = [[NSString alloc] initWithUTF8String:info];
+        }
+    } else if (kind == OMMarkdownBlockHTML) {
+        const char *literal = cmark_node_get_literal(node);
+        if (literal != NULL) {
+            block->literal = [[NSString alloc] initWithUTF8String:literal];
+        }
+    }
+    NSMutableArray *containers = [NSMutableArray array];
+    cmark_node *parent = cmark_node_parent(node);
+    for (; parent != NULL; parent = cmark_node_parent(parent)) {
+        OMMarkdownContainer *container = OMStructureContainerForNode(parent, renderContext);
+        if (container != nil) {
+            [containers insertObject:container atIndex:0];
+        }
+    }
+    block->containers = [containers copy];
+    OMStructureMarkBlock(output, NSMakeRange(start, [output length] - start), block);
+}
+
 static NSMutableDictionary *OMListContext(NSMutableArray *listStack)
 {
     return [listStack count] > 0 ? [listStack lastObject] : nil;
@@ -1165,6 +1265,11 @@ static void OMAppendTextWithMathSpans(NSString *text,
                                                     [NSString stringWithFormat:@"$%@$", formula]);
                             } else {
                                 NSDictionary *mathAttrs = OMMathAttributes(theme, attributes, scale, NO);
+                                if (OMMarksStructure(renderContext)) {
+                                    NSMutableDictionary *marked = [[mathAttrs mutableCopy] autorelease];
+                                    OMStructureSetVerbatim(marked, [text substringWithRange:NSMakeRange(dollarLocation, i + 1 - dollarLocation)]);
+                                    mathAttrs = marked;
+                                }
                                 OMAppendMathText(output, OMReadableMathFallbackString(formula), mathAttrs);
                             }
                             renderedMath = YES;
@@ -1546,6 +1651,8 @@ void OMPerformOnMainThread(void (^block)(void))
     renderContext.layoutWidth = self.layoutWidth;
     renderContext.allowTableHorizontalOverflow = self.allowTableHorizontalOverflow;
     renderContext.asynchronousMathGenerationEnabled = self.asynchronousMathGenerationEnabled;
+    renderContext.marksMarkdownStructure = self.marksMarkdownStructure;
+    renderContext.structureContainers = self.marksMarkdownStructure ? [NSMutableDictionary dictionary] : nil;
     NSTimeInterval renderStart = perfLogging ? OMNow() : 0.0;
     OMRenderBlocks(document,
                    self.theme,
@@ -1574,6 +1681,9 @@ void OMPerformOnMainThread(void (^block)(void))
     OMRemoveAttributeWhereSet(output, OMHardLineBreakAttributeName);
     OMRemoveAttributeWhereSet(output, OMHTMLStyleStackAttributeName);
     OMResolvePendingRenderedObjects(output, blockAnchors, markdown);
+    if (self.marksMarkdownStructure) {
+        OMStructureMarkRemainingAsDecoration(output);
+    }
     cmark_node_free(document);
     if (perfLogging) {
         NSLog(@"[Perf][Renderer] total=%.1fms parse=%.1fms render=%.1fms charsIn=%lu charsOut=%lu zoom=%.2f width=%.1f math(req=%lu hit=%lu miss=%lu assetHit=%lu assetMiss=%lu ok=%lu fail=%lu total=%.1fms latex=%lums/%lu dvisvgm=%lums/%lu decode=%.1fms)",
@@ -2310,6 +2420,7 @@ static void OMPrepareFootnotes(cmark_node *document)
                               ? @"\u21A9"
                               : [NSString stringWithFormat:@"\u21A9%ld", (long)index]);
             cmark_node *link = cmark_node_new(CMARK_NODE_LINK);
+            cmark_node_set_user_data(link, (void *)&OMFootnoteBackLinkMarker);
             cmark_node_set_url(link, [target UTF8String]);
             cmark_node_set_title(link, [title UTF8String]);
             cmark_node *linkText = cmark_node_new(CMARK_NODE_TEXT);
@@ -2388,11 +2499,17 @@ static void OMRenderBlocks(cmark_node *node,
                                        listStack,
                                        scale,
                                        renderContext)) {
+        OMMarkLeafBlock(node, OMMarkdownBlockParagraph, startLocation, output, renderContext);
         return;
     }
     if (type == CMARK_NODE_BLOCK_QUOTE) {
         NSString *alertKind = OMAlertKindForBlockquote(node, renderContext);
         NSColor *alertColor = nil;
+        if (alertKind != nil && OMMarksStructure(renderContext)) {
+            OMMarkdownContainer *quote = OMStructureContainerForNode(node, renderContext);
+            [quote->alertKind release];
+            quote->alertKind = [alertKind copy];
+        }
         if (alertKind != nil) {
             OMStripAlertMarker(node);
             alertColor = OMAlertColor(alertKind, theme);
@@ -2441,6 +2558,7 @@ static void OMRenderBlocks(cmark_node *node,
     // Extension node types are assigned at run time, so they can't be cases.
     if (type == CMARK_NODE_TABLE) {
         OMRenderGFMTable(node, theme, output, attributes, listStack, quoteLevel, scale, layoutWidth, renderContext);
+        OMMarkLeafBlock(node, OMMarkdownBlockTable, startLocation, output, renderContext);
         OMRecordBlockAnchor(node, startLocation, [output length], renderContext);
         return;
     }
@@ -2455,18 +2573,22 @@ static void OMRenderBlocks(cmark_node *node,
             break;
         case CMARK_NODE_PARAGRAPH:
             OMRenderParagraph(node, theme, output, attributes, listStack, quoteLevel, scale, renderContext);
+            OMMarkLeafBlock(node, OMMarkdownBlockParagraph, startLocation, output, renderContext);
             OMRecordBlockAnchor(node, startLocation, [output length], renderContext);
             return;
         case CMARK_NODE_HEADING:
             OMRenderHeading(node, theme, output, attributes, quoteLevel, scale, layoutWidth, renderContext);
+            OMMarkLeafBlock(node, OMMarkdownBlockHeading, startLocation, output, renderContext);
             OMRecordBlockAnchor(node, startLocation, [output length], renderContext);
             return;
         case CMARK_NODE_CODE_BLOCK:
             OMRenderCodeBlock(node, theme, output, attributes, quoteLevel, scale, codeRanges, renderContext);
+            OMMarkLeafBlock(node, OMMarkdownBlockCode, startLocation, output, renderContext);
             OMRecordBlockAnchor(node, startLocation, [output length], renderContext);
             return;
         case CMARK_NODE_THEMATIC_BREAK:
             OMRenderThematicBreak(theme, output, attributes, layoutWidth);
+            OMMarkLeafBlock(node, OMMarkdownBlockThematicBreak, startLocation, output, renderContext);
             OMRecordBlockAnchor(node, startLocation, [output length], renderContext);
             return;
         case CMARK_NODE_BLOCK_QUOTE:
@@ -2483,12 +2605,14 @@ static void OMRenderBlocks(cmark_node *node,
         case CMARK_NODE_HTML_BLOCK: {
             const char *literal = cmark_node_get_literal(node);
             OMAppendHTMLLiteral(literal, output, attributes, YES, theme, scale, renderContext);
+            OMMarkLeafBlock(node, OMMarkdownBlockHTML, startLocation, output, renderContext);
             OMRecordBlockAnchor(node, startLocation, [output length], renderContext);
             return;
         }
         case CMARK_NODE_CUSTOM_BLOCK: {
             const char *literal = cmark_node_get_literal(node);
             OMAppendHTMLLiteral(literal, output, attributes, YES, theme, scale, renderContext);
+            OMMarkLeafBlock(node, OMMarkdownBlockHTML, startLocation, output, renderContext);
             OMRecordBlockAnchor(node, startLocation, [output length], renderContext);
             return;
         }
@@ -2513,6 +2637,21 @@ static void OMRenderBlocks(cmark_node *node,
     }
 }
 
+// An image shown as its text, written back as its Markdown.
+static void OMAppendImageFallbackText(NSMutableAttributedString *output,
+                                      cmark_node *image,
+                                      NSDictionary *attributes,
+                                      const OMRenderContext *renderContext)
+{
+    if (!OMMarksStructure(renderContext)) {
+        OMAppendString(output, OMFallbackImageTextForNode(image), attributes);
+        return;
+    }
+    NSMutableDictionary *marked = [[attributes mutableCopy] autorelease];
+    OMStructureSetVerbatim(marked, OMImageMarkdownForNode(image));
+    OMAppendString(output, OMFallbackImageTextForNode(image), marked);
+}
+
 void OMRenderInlines(cmark_node *node,
                      OMTheme *theme,
                      NSMutableAttributedString *output,
@@ -2527,6 +2666,9 @@ void OMRenderInlines(cmark_node *node,
             NSMutableDictionary *struckAttrs = [attributes mutableCopy];
             [struckAttrs setObject:[NSNumber numberWithInteger:NSUnderlineStyleSingle]
                             forKey:NSStrikethroughStyleAttributeName];
+            if (OMMarksStructure(renderContext)) {
+                OMStructureAddInlineMarks(struckAttrs, OMMarkdownInlineStrikethrough);
+            }
             OMRenderInlines(child, theme, output, struckAttrs, scale, renderContext);
             [struckAttrs release];
             child = cmark_node_next(child);
@@ -2591,6 +2733,9 @@ void OMRenderInlines(cmark_node *node,
                                         ? [NSString stringWithFormat:@"fnref-%@-%ld", label, (long)index]
                                         : [@"fnref-" stringByAppendingString:label]);
                     [refAttrs setObject:anchor forKey:OMMarkdownRendererFootnoteAnchorAttributeName];
+                    if (OMMarksStructure(renderContext)) {
+                        OMStructureSetVerbatim(refAttrs, [NSString stringWithFormat:@"[^%@]", label]);
+                    }
                 }
                 OMAppendString(output, number, refAttrs);
                 [refAttrs release];
@@ -2617,6 +2762,9 @@ void OMRenderInlines(cmark_node *node,
                 NSDictionary *codeAttrs = [theme codeAttributesForSize:size];
                 NSMutableDictionary *inlineAttrs = [attributes mutableCopy];
                 [inlineAttrs addEntriesFromDictionary:codeAttrs];
+                if (OMMarksStructure(renderContext)) {
+                    OMStructureAddInlineMarks(inlineAttrs, OMMarkdownInlineCode);
+                }
                 OMAppendString(output, text, inlineAttrs);
                 [inlineAttrs release];
                 break;
@@ -2629,6 +2777,9 @@ void OMRenderInlines(cmark_node *node,
                     [emphAttrs setObject:newFont forKey:NSFontAttributeName];
                 }
                 OMApplyItalicFallbackIfNeeded(emphAttrs, font, newFont);
+                if (OMMarksStructure(renderContext)) {
+                    OMStructureAddInlineMarks(emphAttrs, OMMarkdownInlineEmphasis);
+                }
                 OMRenderInlines(child, theme, output, emphAttrs, scale, renderContext);
                 [emphAttrs release];
                 break;
@@ -2639,6 +2790,9 @@ void OMRenderInlines(cmark_node *node,
                 NSFont *newFont = OMFontWithTraits(font, NSBoldFontMask);
                 if (newFont != nil) {
                     [strongAttrs setObject:newFont forKey:NSFontAttributeName];
+                }
+                if (OMMarksStructure(renderContext)) {
+                    OMStructureAddInlineMarks(strongAttrs, OMMarkdownInlineStrong);
                 }
                 OMRenderInlines(child, theme, output, strongAttrs, scale, renderContext);
                 [strongAttrs release];
@@ -2667,13 +2821,22 @@ void OMRenderInlines(cmark_node *node,
                 if ([toolTip length] > 0 && hasValidLinkURL) {
                     [linkAttrs setObject:toolTip forKey:NSToolTipAttributeName];
                 }
+                if (OMMarksStructure(renderContext)) {
+                    if (cmark_node_get_user_data(child) == (void *)&OMFootnoteBackLinkMarker) {
+                        OMStructureSetDecoration(linkAttrs);
+                    } else {
+                        OMStructureSetLink(linkAttrs,
+                                           urlString,
+                                           (linkTitle != NULL ? [NSString stringWithUTF8String:linkTitle] : nil));
+                    }
+                }
                 OMRenderInlines(child, theme, output, linkAttrs, scale, renderContext);
                 [linkAttrs release];
                 break;
             }
             case CMARK_NODE_IMAGE: {
                 if (!OMShouldRenderImages(renderContext)) {
-                    OMAppendString(output, OMFallbackImageTextForNode(child), attributes);
+                    OMAppendImageFallbackText(output, child, attributes, renderContext);
                 } else {
                     NSAttributedString *attachment = OMImageAttachmentAttributedString(child,
                                                                                        attributes,
@@ -2694,7 +2857,7 @@ void OMRenderInlines(cmark_node *node,
                                             OMImageMarkdownForNode(child),
                                             nil);
                     } else {
-                        OMAppendString(output, OMFallbackImageTextForNode(child), attributes);
+                        OMAppendImageFallbackText(output, child, attributes, renderContext);
                     }
                 }
                 break;

@@ -76,6 +76,20 @@ OM_EXPORT NSString * const OMMarkdownRendererFootnoteAnchorAttributeName;
 OM_EXPORT NSString * const OMMarkdownRendererBlockquoteColorAttributeName;
 // Formula source on styled-text display math, for preview Copy controls.
 OM_EXPORT NSString * const OMMarkdownRendererDisplayMathSourceAttributeName;
+// With marksMarkdownStructure on, every run of the rendered text carries
+// this attribute: an opaque object recording the Markdown it came from
+// (emphasis, links, code, the enclosing block, list item and quote).
+OM_EXPORT NSString * const OMMarkdownRendererStructureAttributeName;
+
+// The Markdown for range of text. Text rendered with marksMarkdownStructure
+// on is written back as Markdown: a range that starts or ends inside
+// emphasis, a link, a list item or a code block still gives valid Markdown
+// for the part selected (a table is written whole). Text without the
+// attribute (added by the app) is copied as it is, set apart by blank
+// lines. Reads only attributes, so it works on rendered text copied into
+// a larger string, with fonts and paragraph styles changed, as long as the
+// attribute is kept.
+OM_EXPORT NSString *OMMarkdownForAttributedStringRange(NSAttributedString *text, NSRange range);
 
 // Keys in the dictionaries returned by -taskItems.
 OM_EXPORT NSString * const OMMarkdownRendererTaskItemCheckedKey;         // NSNumber, BOOL
@@ -145,6 +159,10 @@ OM_EXPORT NSString * const OMMarkdownRendererDiagramSourceKey;
 // When YES, the task boxes also show a pointing hand (NSCursorAttributeName),
 // for a view where clicking a box toggles it. NO by default.
 @property (nonatomic, assign) BOOL interactiveTaskItems;
+// When YES, the rendered text carries OMMarkdownRendererStructureAttributeName
+// for OMMarkdownForAttributedStringRange() ("Copy as Markdown"). It changes
+// nothing that is shown. NO by default.
+@property (nonatomic, assign) BOOL marksMarkdownStructure;
 // When YES, each render also lists the Markdown's blocks as the viewer's
 // preview sync describes them, from the render's own parse, so the sync
 // needn't parse the document again (#346). NO by default.
