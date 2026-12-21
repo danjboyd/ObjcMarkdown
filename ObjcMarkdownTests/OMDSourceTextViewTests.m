@@ -372,6 +372,50 @@
     [view release];
 }
 
+- (NSEvent *)functionKeyEvent:(unichar)key modifiers:(NSUInteger)modifiers
+{
+    NSString *chars = [NSString stringWithCharacters:&key length:1];
+    return [NSEvent keyEventWithType:NSKeyDown
+                            location:NSZeroPoint
+                       modifierFlags:(modifiers | NSFunctionKeyMask)
+                           timestamp:0
+                        windowNumber:0
+                             context:nil
+                          characters:chars
+         charactersIgnoringModifiers:chars
+                           isARepeat:NO
+                             keyCode:0];
+}
+
+// Control-Home and Control-End go to the start and end of the document on
+// every platform (macOS's key bindings have neither). Real key events, so
+// these fail if anything in keyDown: takes the keys first.
+- (void)testControlHomeMovesToStartOfDocument
+{
+    OMDSourceTextView *view = [self newSourceView];
+    [view setString:@"first line\nsecond line\nthird"];
+    [view setSelectedRange:NSMakeRange(15, 0)];
+
+    [view keyDown:[self functionKeyEvent:NSHomeFunctionKey modifiers:NSControlKeyMask]];
+
+    XCTAssertTrue(NSEqualRanges([view selectedRange], NSMakeRange(0, 0)),
+                  @"selection %@", NSStringFromRange([view selectedRange]));
+    [view release];
+}
+
+- (void)testControlEndMovesToEndOfDocument
+{
+    OMDSourceTextView *view = [self newSourceView];
+    [view setString:@"first line\nsecond line\nthird"];
+    [view setSelectedRange:NSMakeRange(5, 0)];
+
+    [view keyDown:[self functionKeyEvent:NSEndFunctionKey modifiers:NSControlKeyMask]];
+
+    XCTAssertTrue(NSEqualRanges([view selectedRange], NSMakeRange([[view string] length], 0)),
+                  @"selection %@", NSStringFromRange([view selectedRange]));
+    [view release];
+}
+
 - (void)testKeyDownRoutesNonShortcutInputToVimWhenHandled
 {
     OMDSourceTextViewShortcutSpy *view = [self newShortcutSpyView];
