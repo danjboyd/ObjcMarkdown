@@ -714,15 +714,21 @@ NSString *OMMarkdownForAttributedStringRange(NSAttributedString *text, NSRange r
 
     // Split the range into groups, one per block met.
     NSMutableArray *groups = [NSMutableArray array];
-    __block OMMarkdownGroup *group = nil;
-    __block id lastVerbatim = nil;
-    __block id lastMath = nil;
-    __block id lastTable = nil;
-    [text enumerateAttributesInRange:range options:0 usingBlock:^(NSDictionary *attrs, NSRange runRange, BOOL *stop) {
-        (void)stop;
+    OMMarkdownGroup *group = nil;
+    id lastVerbatim = nil;
+    id lastMath = nil;
+    id lastTable = nil;
+    // A loop, not -enumerateAttributesInRange:...: GNUstep lacks it.
+    NSUInteger cursor = range.location;
+    while (cursor < NSMaxRange(range)) {
+        NSRange runRange;
+        NSDictionary *attrs = [text attributesAtIndex:cursor
+                                longestEffectiveRange:&runRange
+                                              inRange:NSMakeRange(cursor, NSMaxRange(range) - cursor)];
+        cursor = NSMaxRange(runRange);
         OMMarkdownStructure *structure = [attrs objectForKey:OMMarkdownRendererStructureAttributeName];
         if (structure != nil && structure->decoration) {
-            return;
+            continue;
         }
         OMMarkdownBlock *block = structure != nil ? structure->block : nil;
         if (group == nil || group->block != block) {
@@ -736,7 +742,7 @@ NSString *OMMarkdownForAttributedStringRange(NSAttributedString *text, NSRange r
         NSString *runText = [string substringWithRange:runRange];
         [group->plain appendString:runText];
         if (block == nil) {
-            return;
+            continue;
         }
 
         OMTextTable *table = [attrs objectForKey:OMTextTableAttributeName];
@@ -756,7 +762,7 @@ NSString *OMMarkdownForAttributedStringRange(NSAttributedString *text, NSRange r
                     [group->objects addObject:OMTrimmedNewlines(tableMarkdown)];
                     lastTable = identity;
                 }
-                return;
+                continue;
             }
         }
         if (structure->verbatim != nil) {
@@ -764,7 +770,7 @@ NSString *OMMarkdownForAttributedStringRange(NSAttributedString *text, NSRange r
                 [group->atoms addObject:OMNewAtom(structure->verbatim, structure, YES)];
                 lastVerbatim = structure->verbatim;
             }
-            return;
+            continue;
         }
         lastVerbatim = nil;
         NSString *mathSource = [attrs objectForKey:OMMarkdownRendererDisplayMathSourceAttributeName];
@@ -773,7 +779,7 @@ NSString *OMMarkdownForAttributedStringRange(NSAttributedString *text, NSRange r
                 [group->atoms addObject:OMNewAtom([NSString stringWithFormat:@"$$%@$$", mathSource], structure, YES)];
                 lastMath = mathSource;
             }
-            return;
+            continue;
         }
         lastMath = nil;
         if (object != nil) {
@@ -782,17 +788,17 @@ NSString *OMMarkdownForAttributedStringRange(NSAttributedString *text, NSRange r
             if ([markdown length] > 0) {
                 [group->atoms addObject:OMNewAtom(markdown, structure, YES)];
             }
-            return;
+            continue;
         }
         NSString *content = [runText stringByReplacingOccurrencesOfString:[NSString stringWithFormat:@"%C", (unichar)NSAttachmentCharacter]
                                                                withString:@""];
         if ([content length] == 0) {
-            return;
+            continue;
         }
         OMMarkdownAtom *atom = OMNewAtom(content, structure, NO);
         atom->hardBreaks = (block->kind == OMMarkdownBlockParagraph || block->kind == OMMarkdownBlockHeading);
         [group->atoms addObject:atom];
-    }];
+    }
 
     NSMutableString *out = [NSMutableString string];
     NSMutableSet *started = [NSMutableSet set];

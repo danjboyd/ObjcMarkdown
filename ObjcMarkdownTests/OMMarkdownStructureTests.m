@@ -178,17 +178,16 @@
     NSAttributedString *marked = [self render:markdown];
     XCTAssertEqualObjects([marked string], [unmarked string]);
 
-    __block BOOL found = NO;
-    [unmarked enumerateAttribute:OMMarkdownRendererStructureAttributeName
-                         inRange:NSMakeRange(0, [unmarked length])
-                         options:0
-                      usingBlock:^(id value, NSRange range, BOOL *stop) {
-        (void)range;
-        if (value != nil) {
+    BOOL found = NO;
+    NSUInteger index = 0;
+    while (index < [unmarked length]) {
+        NSRange effective;
+        if ([unmarked attribute:OMMarkdownRendererStructureAttributeName atIndex:index effectiveRange:&effective] != nil) {
             found = YES;
-            *stop = YES;
+            break;
         }
-    }];
+        index = NSMaxRange(effective);
+    }
     XCTAssertFalse(found);
     // Without the attribute the text is copied as it is.
     XCTAssertEqualObjects(OMMarkdownForAttributedStringRange(unmarked, [self rangeIn:unmarked from:@"Some" to:@"bold"]),
