@@ -84,6 +84,7 @@ static BOOL OMObjectsEqual(id a, id b)
     copy->linkDestination = [linkDestination retain];
     copy->linkTitle = [linkTitle retain];
     copy->verbatim = [verbatim retain];
+    copy->verbatimParity = verbatimParity;
     copy->decoration = decoration;
     copy->block = [block retain];
     return copy;
@@ -108,6 +109,7 @@ static BOOL OMObjectsEqual(id a, id b)
     }
     OMMarkdownStructure *other = object;
     return marks == other->marks && decoration == other->decoration &&
+           verbatimParity == other->verbatimParity &&
            OMObjectsEqual(linkDestination, other->linkDestination) &&
            OMObjectsEqual(linkTitle, other->linkTitle) &&
            OMObjectsEqual(verbatim, other->verbatim) &&
@@ -144,11 +146,12 @@ void OMStructureSetLink(NSMutableDictionary *attributes, NSString *destination, 
     [attributes setObject:structure forKey:OMMarkdownRendererStructureAttributeName];
 }
 
-void OMStructureSetVerbatim(NSMutableDictionary *attributes, NSString *markdown)
+void OMStructureSetVerbatim(NSMutableDictionary *attributes, NSString *markdown, NSUInteger parity)
 {
     OMMarkdownStructure *structure = OMStructureCopyIn(attributes);
     [structure->verbatim release];
     structure->verbatim = [(markdown != nil ? markdown : @"") copy];
+    structure->verbatimParity = parity;
     [attributes setObject:structure forKey:OMMarkdownRendererStructureAttributeName];
 }
 
@@ -875,9 +878,9 @@ NSString *OMMarkdownForAttributedStringRange(NSAttributedString *text, NSRange r
             }
         }
         if (structure->verbatim != nil) {
-            if (![structure->verbatim isEqual:lastVerbatim]) {
+            if (![structure isEqual:lastVerbatim]) {
                 [group->atoms addObject:OMNewAtom(structure->verbatim, structure, YES)];
-                lastVerbatim = structure->verbatim;
+                lastVerbatim = structure;
             }
             continue;
         }

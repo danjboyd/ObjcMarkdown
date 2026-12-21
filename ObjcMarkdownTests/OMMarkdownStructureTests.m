@@ -147,6 +147,14 @@
     XCTAssertTrue([result rangeOfString:@"Hidden text."].location != NSNotFound, @"%@", result);
 }
 
+// Two identical pieces written as Markdown, side by side, stay two.
+- (void)testIdenticalNeighboursStayTwo
+{
+    NSString *result = [self markdownOfAll:@"See[^1][^1] and ![a](missing.png)![a](missing.png).\n\n[^1]: Note."];
+    XCTAssertTrue([result hasPrefix:@"See[^1][^1] and "], @"%@", result);
+    XCTAssertTrue([result rangeOfString:@"![a](missing.png)![a](missing.png)"].location != NSNotFound, @"%@", result);
+}
+
 // The chat's case (aimanager): two rendered messages appended to one text
 // storage, an app header between them without the attribute, fonts and
 // paragraph styles changed afterwards; a selection from the middle of the

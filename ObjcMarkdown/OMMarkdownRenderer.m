@@ -1269,7 +1269,7 @@ static void OMAppendTextWithMathSpans(NSString *text,
                                 NSDictionary *mathAttrs = OMMathAttributes(theme, attributes, scale, NO);
                                 if (OMMarksStructure(renderContext)) {
                                     NSMutableDictionary *marked = [[mathAttrs mutableCopy] autorelease];
-                                    OMStructureSetVerbatim(marked, [text substringWithRange:NSMakeRange(dollarLocation, i + 1 - dollarLocation)]);
+                                    OMStructureSetVerbatim(marked, [text substringWithRange:NSMakeRange(dollarLocation, i + 1 - dollarLocation)], OMNextStructureParity(@"verbatims", renderContext));
                                     mathAttrs = marked;
                                 }
                                 OMAppendMathText(output, OMReadableMathFallbackString(formula), mathAttrs);
@@ -2650,7 +2650,7 @@ static void OMAppendImageFallbackText(NSMutableAttributedString *output,
         return;
     }
     NSMutableDictionary *marked = [[attributes mutableCopy] autorelease];
-    OMStructureSetVerbatim(marked, OMImageMarkdownForNode(image));
+    OMStructureSetVerbatim(marked, OMImageMarkdownForNode(image), OMNextStructureParity(@"verbatims", renderContext));
     OMAppendString(output, OMFallbackImageTextForNode(image), marked);
 }
 
@@ -2736,7 +2736,7 @@ void OMRenderInlines(cmark_node *node,
                                         : [@"fnref-" stringByAppendingString:label]);
                     [refAttrs setObject:anchor forKey:OMMarkdownRendererFootnoteAnchorAttributeName];
                     if (OMMarksStructure(renderContext)) {
-                        OMStructureSetVerbatim(refAttrs, [NSString stringWithFormat:@"[^%@]", label]);
+                        OMStructureSetVerbatim(refAttrs, [NSString stringWithFormat:@"[^%@]", label], OMNextStructureParity(@"verbatims", renderContext));
                     }
                 }
                 OMAppendString(output, number, refAttrs);

@@ -88,6 +88,7 @@ typedef NS_ENUM(NSInteger, OMMarkdownTaskState) {
     // Markdown written instead of the run's text, once per run (a footnote
     // reference, an image or formula shown as text).
     NSString *verbatim;
+    NSUInteger verbatimParity;
     // Not part of the content: list markers, alert titles, gaps.
     BOOL decoration;
     OMMarkdownBlock *block;
@@ -99,7 +100,9 @@ typedef NS_ENUM(NSInteger, OMMarkdownTaskState) {
 // an inline is rendered with.
 void OMStructureAddInlineMarks(NSMutableDictionary *attributes, OMMarkdownInlineMarks marks);
 void OMStructureSetLink(NSMutableDictionary *attributes, NSString *destination, NSString *title);
-void OMStructureSetVerbatim(NSMutableDictionary *attributes, NSString *markdown);
+// parity alternates between consecutive verbatims, so two the same side by
+// side ("[^1][^1]") stay two.
+void OMStructureSetVerbatim(NSMutableDictionary *attributes, NSString *markdown, NSUInteger parity);
 void OMStructureSetDecoration(NSMutableDictionary *attributes);
 // Gives every run in range the block (keeping its inline marks).
 void OMStructureMarkBlock(NSMutableAttributedString *output, NSRange range, OMMarkdownBlock *block);
