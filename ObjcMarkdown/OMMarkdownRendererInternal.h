@@ -23,6 +23,7 @@
 #import "OMMermaidFlowchartDrawing.h"
 #import "OMStrikethroughLayoutManager.h"
 #import "OMTextTable.h"
+#import "OMMarkdownStructure.h"
 #include <ctype.h>
 #if defined(_WIN32)
 #include <windows.h>
@@ -84,6 +85,10 @@ typedef struct {
     CGFloat layoutWidth;
     BOOL allowTableHorizontalOverflow;
     BOOL asynchronousMathGenerationEnabled;
+    // marksMarkdownStructure: record the Markdown structure on the output,
+    // with one OMMarkdownContainer per quote, item and footnote, by node.
+    BOOL marksMarkdownStructure;
+    NSMutableDictionary *structureContainers;
 } OMRenderContext;
 
 // OMMarkdownRenderer.m
