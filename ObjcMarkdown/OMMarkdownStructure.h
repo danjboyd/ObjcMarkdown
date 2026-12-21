@@ -40,8 +40,14 @@ typedef NS_ENUM(NSInteger, OMMarkdownTaskState) {
     OMMarkdownTaskChecked
 };
 
-// A block quote, list item or footnote enclosing blocks. One object per
-// container per render: blocks of the same item share it.
+// A block quote, list item or footnote enclosing blocks.
+//
+// These values are equal by content, so renders share them: GNUstep keeps
+// every live attribute dictionary in one table hashed by its count, and a
+// new value per block and render made each render slower than the last
+// while earlier ones stayed alive. Neighbours are told apart by parity
+// instead: consecutive blocks, sibling items and consecutive quotes
+// alternate it.
 @interface OMMarkdownContainer : NSObject
 {
 @public
@@ -53,12 +59,12 @@ typedef NS_ENUM(NSInteger, OMMarkdownTaskState) {
     BOOL tight;               // list item: its list is tight
     OMMarkdownTaskState task; // list item
     NSString *label;          // footnote
-    id list;                  // list item: one object per list, shared by its items
+    NSUInteger parity;
 }
 @end
 
-// A leaf block (paragraph, heading, code block ...): one object per block per
-// render, so runs of the same block can be told from the next one.
+// A leaf block (paragraph, heading, code block ...). Equal by content;
+// parity alternates between consecutive blocks.
 @interface OMMarkdownBlock : NSObject
 {
 @public
@@ -67,19 +73,20 @@ typedef NS_ENUM(NSInteger, OMMarkdownTaskState) {
     NSString *info;          // code block: the fence's info string
     NSString *literal;       // HTML block: its source
     NSArray *containers;     // OMMarkdownContainer, outermost first
+    NSUInteger parity;
 }
 @end
 
 // The value of OMMarkdownRendererStructureAttributeName. Immutable once set
-// on text; the renderer makes a new one for each change.
+// on text, and equal by content.
 @interface OMMarkdownStructure : NSObject
 {
 @public
     OMMarkdownInlineMarks marks;
     NSString *linkDestination;
     NSString *linkTitle;
-    // Markdown written instead of the run's text, once for each run of the
-    // same object (a footnote reference, an image or formula shown as text).
+    // Markdown written instead of the run's text, once per run (a footnote
+    // reference, an image or formula shown as text).
     NSString *verbatim;
     // Not part of the content: list markers, alert titles, gaps.
     BOOL decoration;

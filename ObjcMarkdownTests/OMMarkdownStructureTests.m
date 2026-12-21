@@ -113,7 +113,7 @@
 
 - (void)testLiteralMarkdownCharactersAreEscaped
 {
-    NSString *markdown = @"2 \\* 3, snake_case, \\_x\\_ and \\[x\\] cost \\$5";
+    NSString *markdown = @"2 * 3, a \\*star\\*, snake_case, \\_x\\_ and \\[x\\] cost \\$5";
     XCTAssertEqualObjects([self markdownOfAll:markdown], markdown);
 }
 
@@ -168,6 +168,55 @@
     NSRange range = [self rangeIn:storage from:@"message has" to:@"with"];
     XCTAssertEqualObjects(OMMarkdownForAttributedStringRange(storage, range),
                           @"**message** has\n\n- a list\n- of items\n\nClaude 10:01\n\nSecond message with");
+}
+
+// Average milliseconds per render over renders [from, to) of 300, every
+// result kept alive, as a chat keeps its messages.
+- (void)timeRendersWithMarks:(BOOL)marks first:(double *)first last:(double *)last
+{
+    NSString *message = @"## Status\n\n"
+                        @"The **build** passed on *Linux* and `macOS`; see [the run](https://example.com/run/1).\n\n"
+                        @"- one item\n- two item with **bold**\n  - nested [link](https://example.com/n)\n\n"
+                        @"1. first\n2. second\n\n"
+                        @"> A quote with `code`.\n\n"
+                        @"```sh\nmake test\n```\n\n"
+                        @"| a | b |\n| --- | --- |\n| 1 | 2 |\n\n"
+                        @"Done.";
+    OMMarkdownRenderer *renderer = [[[OMMarkdownRenderer alloc] init] autorelease];
+    [renderer setMarksMarkdownStructure:marks];
+    NSMutableArray *kept = [NSMutableArray array];
+    double firstTotal = 0.0;
+    double lastTotal = 0.0;
+    NSUInteger i = 0;
+    for (; i < 300; i++) {
+        NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+        NSDate *start = [NSDate date];
+        NSAttributedString *text = [renderer attributedStringFromMarkdown:message];
+        double ms = -[start timeIntervalSinceNow] * 1000.0;
+        [kept addObject:text];
+        [pool release];
+        if (i < 20) {
+            firstTotal += ms;
+        } else if (i >= 280) {
+            lastTotal += ms;
+        }
+    }
+    *first = firstTotal / 20.0;
+    *last = lastTotal / 20.0;
+}
+
+// GNUstep keeps every live attribute dictionary in one table hashed by its
+// count: marks that were new objects per block made each render slower than
+// the last while the earlier ones stayed alive (130 ms by render 300).
+- (void)testMarksDontSlowLaterRendersDown
+{
+    double offFirst = 0.0, offLast = 0.0, onFirst = 0.0, onLast = 0.0;
+    [self timeRendersWithMarks:NO first:&offFirst last:&offLast];
+    [self timeRendersWithMarks:YES first:&onFirst last:&onLast];
+    NSLog(@"OMMarkdownStructure timing ms/render: marks off %.2f -> %.2f, marks on %.2f -> %.2f",
+          offFirst, offLast, onFirst, onLast);
+    XCTAssertLessThan(onLast, MAX(onFirst, offFirst) * 6.0 + 1.0,
+                      @"marks on: %.2f -> %.2f ms (off: %.2f -> %.2f)", onFirst, onLast, offFirst, offLast);
 }
 
 - (void)testOffByDefaultAndShowsTheSameText

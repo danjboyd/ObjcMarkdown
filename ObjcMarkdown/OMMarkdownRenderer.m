@@ -554,6 +554,15 @@ static BOOL OMMarksStructure(const OMRenderContext *renderContext)
 
 static NSString *OMFootnoteLabel(cmark_node *definition);
 
+// 0, 1, 0 ... for consecutive quotes or blocks in a render: what tells
+// neighbours apart, the values being equal by content.
+static NSUInteger OMNextStructureParity(NSString *counter, const OMRenderContext *renderContext)
+{
+    NSUInteger count = [[renderContext->structureContainers objectForKey:counter] unsignedIntegerValue];
+    [renderContext->structureContainers setObject:[NSNumber numberWithUnsignedInteger:count + 1] forKey:counter];
+    return count % 2;
+}
+
 // The quote, list item or footnote a node is, once per node per render.
 static OMMarkdownContainer *OMStructureContainerForNode(cmark_node *node, const OMRenderContext *renderContext)
 {
@@ -566,6 +575,7 @@ static OMMarkdownContainer *OMStructureContainerForNode(cmark_node *node, const 
     if (type == CMARK_NODE_BLOCK_QUOTE) {
         container = [[[OMMarkdownContainer alloc] init] autorelease];
         container->kind = OMMarkdownContainerQuote;
+        container->parity = OMNextStructureParity(@"quotes", renderContext);
     } else if (type == CMARK_NODE_ITEM) {
         container = [[[OMMarkdownContainer alloc] init] autorelease];
         container->kind = OMMarkdownContainerListItem;
@@ -573,22 +583,13 @@ static OMMarkdownContainer *OMStructureContainerForNode(cmark_node *node, const 
         container->ordered = (list != NULL && cmark_node_get_list_type(list) == CMARK_ORDERED_LIST);
         container->delimiter = (list != NULL && cmark_node_get_list_delim(list) == CMARK_PAREN_DELIM) ? ')' : '.';
         container->tight = (list != NULL && cmark_node_get_list_tight(list)) ? YES : NO;
-        NSInteger number = list != NULL ? cmark_node_get_list_start(list) : 1;
+        NSInteger index = 0;
         cmark_node *previous = cmark_node_previous(node);
         for (; previous != NULL; previous = cmark_node_previous(previous)) {
-            number += 1;
+            index += 1;
         }
-        container->number = number;
-        if (list != NULL) {
-            // Not an NSValue: those keys are the containers'.
-            NSString *listKey = [NSString stringWithFormat:@"list %p", (void *)list];
-            id token = [renderContext->structureContainers objectForKey:listKey];
-            if (token == nil) {
-                token = [[[NSObject alloc] init] autorelease];
-                [renderContext->structureContainers setObject:token forKey:listKey];
-            }
-            container->list = [token retain];
-        }
+        container->number = (list != NULL ? cmark_node_get_list_start(list) : 1) + index;
+        container->parity = (NSUInteger)(index % 2);
         if (OMGFMNodeIsTaskItem(node)) {
             container->task = cmark_gfm_extensions_get_tasklist_item_checked(node)
                 ? OMMarkdownTaskChecked : OMMarkdownTaskUnchecked;
@@ -618,6 +619,7 @@ static void OMMarkLeafBlock(cmark_node *node,
     }
     OMMarkdownBlock *block = [[[OMMarkdownBlock alloc] init] autorelease];
     block->kind = kind;
+    block->parity = OMNextStructureParity(@"blocks", renderContext);
     if (kind == OMMarkdownBlockHeading) {
         block->headingLevel = cmark_node_get_heading_level(node);
     } else if (kind == OMMarkdownBlockCode) {

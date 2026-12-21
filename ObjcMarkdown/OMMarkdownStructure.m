@@ -14,8 +14,32 @@ NSString * const OMMarkdownRendererStructureAttributeName = @"OMMarkdownRenderer
 {
     [alertKind release];
     [label release];
-    [list release];
     [super dealloc];
+}
+
+static BOOL OMObjectsEqual(id a, id b)
+{
+    return a == b || (a != nil && b != nil && [a isEqual:b]);
+}
+
+- (BOOL)isEqual:(id)object
+{
+    if (object == self) {
+        return YES;
+    }
+    if (![object isKindOfClass:[OMMarkdownContainer class]]) {
+        return NO;
+    }
+    OMMarkdownContainer *other = object;
+    return kind == other->kind && ordered == other->ordered && number == other->number &&
+           delimiter == other->delimiter && tight == other->tight && task == other->task &&
+           parity == other->parity && OMObjectsEqual(alertKind, other->alertKind) &&
+           OMObjectsEqual(label, other->label);
+}
+
+- (NSUInteger)hash
+{
+    return (NSUInteger)kind * 31u + (NSUInteger)number * 7u + parity;
 }
 
 @end
@@ -28,6 +52,25 @@ NSString * const OMMarkdownRendererStructureAttributeName = @"OMMarkdownRenderer
     [literal release];
     [containers release];
     [super dealloc];
+}
+
+- (BOOL)isEqual:(id)object
+{
+    if (object == self) {
+        return YES;
+    }
+    if (![object isKindOfClass:[OMMarkdownBlock class]]) {
+        return NO;
+    }
+    OMMarkdownBlock *other = object;
+    return kind == other->kind && headingLevel == other->headingLevel && parity == other->parity &&
+           OMObjectsEqual(info, other->info) && OMObjectsEqual(literal, other->literal) &&
+           OMObjectsEqual(containers, other->containers);
+}
+
+- (NSUInteger)hash
+{
+    return (NSUInteger)kind * 31u + [containers count] * 7u + parity;
 }
 
 @end
@@ -53,6 +96,27 @@ NSString * const OMMarkdownRendererStructureAttributeName = @"OMMarkdownRenderer
     [verbatim release];
     [block release];
     [super dealloc];
+}
+
+- (BOOL)isEqual:(id)object
+{
+    if (object == self) {
+        return YES;
+    }
+    if (![object isKindOfClass:[OMMarkdownStructure class]]) {
+        return NO;
+    }
+    OMMarkdownStructure *other = object;
+    return marks == other->marks && decoration == other->decoration &&
+           OMObjectsEqual(linkDestination, other->linkDestination) &&
+           OMObjectsEqual(linkTitle, other->linkTitle) &&
+           OMObjectsEqual(verbatim, other->verbatim) &&
+           OMObjectsEqual(block, other->block);
+}
+
+- (NSUInteger)hash
+{
+    return marks * 31u + (decoration ? 17u : 0u) + [block hash];
 }
 
 @end
@@ -84,8 +148,7 @@ void OMStructureSetVerbatim(NSMutableDictionary *attributes, NSString *markdown)
 {
     OMMarkdownStructure *structure = OMStructureCopyIn(attributes);
     [structure->verbatim release];
-    // A new string object each time: runs of the same verbatim are written once.
-    structure->verbatim = [[NSString alloc] initWithString:(markdown != nil ? markdown : @"")];
+    structure->verbatim = [(markdown != nil ? markdown : @"") copy];
     [attributes setObject:structure forKey:OMMarkdownRendererStructureAttributeName];
 }
 
@@ -231,14 +294,22 @@ static void OMAppendEscapedText(NSMutableString *out, NSString *text, BOOL hardB
         }
         BOOL escape = NO;
         switch (c) {
-            case '\\': case '`': case '*': case '[': case ']': case '<': case '~': case '$':
+            case '\\': case '`': case '[': case ']': case '<': case '~': case '$':
                 escape = YES;
                 break;
             case '_': {
-                // Inside a word an underscore never emphasises.
+                // Inside a word an underscore never emphasises; between
+                // spaces neither it nor "*" can.
                 unichar before = i > 0 ? [text characterAtIndex:i - 1] : ' ';
                 unichar after = i + 1 < length ? [text characterAtIndex:i + 1] : ' ';
-                escape = !(OMIsWordCharacter(before) && OMIsWordCharacter(after));
+                escape = !(OMIsWordCharacter(before) && OMIsWordCharacter(after)) &&
+                         !(i > 0 && i + 1 < length && OMIsSpaceCharacter(before) && OMIsSpaceCharacter(after));
+                break;
+            }
+            case '*': {
+                unichar before = i > 0 ? [text characterAtIndex:i - 1] : 'x';
+                unichar after = i + 1 < length ? [text characterAtIndex:i + 1] : 'x';
+                escape = !(OMIsSpaceCharacter(before) && OMIsSpaceCharacter(after));
                 break;
             }
             case '#': case '>': case '+': case '-': case '=':
@@ -530,31 +601,39 @@ static NSString *OMContainerContinuationPrefix(OMMarkdownContainer *container)
     return @"";
 }
 
-// Writes lines inside containers: a container's first prefix (a list
-// marker) on the first line written in it, its continuation after that.
+// Writes lines inside containers. Each line has a depth: how many of the
+// containers enclose it. A container below startedDepth is already open and
+// gets its continuation prefix; the first line to reach a deeper one gets
+// its first prefix (a list marker), and opens it. Elided containers write
+// nothing.
 static void OMAppendLines(NSMutableString *out,
                           NSArray *lines,
+                          NSArray *depths,
                           NSArray *containers,
-                          NSMutableSet *started,
-                          NSSet *elided)
+                          NSUInteger *startedDepth,
+                          NSIndexSet *elided)
 {
     NSUInteger index = 0;
-    for (NSString *line in lines) {
-        if (index > 0 || ([out length] > 0 && ![out hasSuffix:@"\n"])) {
+    for (; index < [lines count]; index++) {
+        NSString *line = [lines objectAtIndex:index];
+        NSUInteger depth = [[depths objectAtIndex:index] unsignedIntegerValue];
+        if ([out length] > 0 && ![out hasSuffix:@"\n"]) {
+            [out appendString:@"\n"];
+        } else if (index > 0) {
             [out appendString:@"\n"];
         }
         NSMutableString *prefix = [NSMutableString string];
-        for (OMMarkdownContainer *container in containers) {
-            NSValue *key = [NSValue valueWithNonretainedObject:container];
-            if ([elided containsObject:key]) {
+        NSUInteger d = 0;
+        for (; d < depth && d < [containers count]; d++) {
+            if ([elided containsIndex:d]) {
                 continue;
             }
-            if (![started containsObject:key]) {
-                [prefix appendString:OMContainerFirstPrefix(container)];
-                [started addObject:key];
-            } else {
-                [prefix appendString:OMContainerContinuationPrefix(container)];
-            }
+            OMMarkdownContainer *container = [containers objectAtIndex:d];
+            [prefix appendString:(d < *startedDepth ? OMContainerContinuationPrefix(container)
+                                                    : OMContainerFirstPrefix(container))];
+        }
+        if (depth > *startedDepth) {
+            *startedDepth = depth;
         }
         NSString *full = [prefix stringByAppendingString:line];
         if ([line length] == 0) {
@@ -565,7 +644,6 @@ static void OMAppendLines(NSMutableString *out,
             full = [full substringToIndex:end];
         }
         [out appendString:full];
-        index += 1;
     }
 }
 
@@ -620,21 +698,44 @@ static NSArray *OMTrimmedAtoms(NSArray *atoms)
     return trimmed;
 }
 
-// YES if the two blocks are in items of the same list (or of lists nested
-// in one another's items): their items follow on without a blank line.
-static BOOL OMBlocksShareList(OMMarkdownBlock *a, OMMarkdownBlock *b)
+// How many outer containers two blocks share: the same quotes and items,
+// told apart from their neighbours by parity.
+static NSUInteger OMSharedDepth(OMMarkdownBlock *a, OMMarkdownBlock *b)
 {
-    for (OMMarkdownContainer *x in a->containers) {
-        if (x->kind != OMMarkdownContainerListItem) {
-            continue;
-        }
-        for (OMMarkdownContainer *y in b->containers) {
-            if (y->kind == OMMarkdownContainerListItem && y->list == x->list) {
-                return YES;
-            }
-        }
+    if (a == nil || b == nil) {
+        return 0;
     }
-    return NO;
+    NSUInteger depth = 0;
+    while (depth < [a->containers count] && depth < [b->containers count] &&
+           [[a->containers objectAtIndex:depth] isEqual:[b->containers objectAtIndex:depth]]) {
+        depth += 1;
+    }
+    return depth;
+}
+
+// YES if the next block starts an item of a tight list the previous block
+// is in (or nested in): no blank line between them.
+static BOOL OMFollowsInTightList(OMMarkdownBlock *previous, OMMarkdownBlock *next)
+{
+    if (previous == nil) {
+        return NO;
+    }
+    NSUInteger shared = OMSharedDepth(previous, next);
+    if (shared >= [next->containers count]) {
+        return NO;
+    }
+    OMMarkdownContainer *item = [next->containers objectAtIndex:shared];
+    if (item->kind != OMMarkdownContainerListItem || !item->tight) {
+        return NO;
+    }
+    if (shared < [previous->containers count]) {
+        // A sibling: the same kind of list at the same depth.
+        OMMarkdownContainer *sibling = [previous->containers objectAtIndex:shared];
+        return sibling->kind == OMMarkdownContainerListItem && sibling->ordered == item->ordered &&
+               sibling->delimiter == item->delimiter;
+    }
+    // A list nested in the previous block's item.
+    return shared > 0 && ((OMMarkdownContainer *)[previous->containers objectAtIndex:shared - 1])->kind == OMMarkdownContainerListItem;
 }
 
 static NSString *OMBlockBody(OMMarkdownGroup *group)
@@ -731,7 +832,16 @@ NSString *OMMarkdownForAttributedStringRange(NSAttributedString *text, NSRange r
             continue;
         }
         OMMarkdownBlock *block = structure != nil ? structure->block : nil;
-        if (group == nil || group->block != block) {
+        NSString *runText = [string substringWithRange:runRange];
+        // Two equal blocks meet only where renders were appended with
+        // nothing between them; a paragraph's closing blank line tells.
+        BOOL sameBlock = (group != nil && (group->block == block || [group->block isEqual:block]));
+        if (sameBlock && block != nil && block->kind == OMMarkdownBlockParagraph &&
+            [group->plain hasSuffix:@"\n\n"] &&
+            [runText length] > 0 && [runText characterAtIndex:0] != '\n') {
+            sameBlock = NO;
+        }
+        if (!sameBlock) {
             group = [[[OMMarkdownGroup alloc] init] autorelease];
             group->block = [block retain];
             [groups addObject:group];
@@ -739,7 +849,6 @@ NSString *OMMarkdownForAttributedStringRange(NSAttributedString *text, NSRange r
             lastMath = nil;
             lastTable = nil;
         }
-        NSString *runText = [string substringWithRange:runRange];
         [group->plain appendString:runText];
         if (block == nil) {
             continue;
@@ -766,7 +875,7 @@ NSString *OMMarkdownForAttributedStringRange(NSAttributedString *text, NSRange r
             }
         }
         if (structure->verbatim != nil) {
-            if (structure->verbatim != lastVerbatim) {
+            if (![structure->verbatim isEqual:lastVerbatim]) {
                 [group->atoms addObject:OMNewAtom(structure->verbatim, structure, YES)];
                 lastVerbatim = structure->verbatim;
             }
@@ -775,7 +884,7 @@ NSString *OMMarkdownForAttributedStringRange(NSAttributedString *text, NSRange r
         lastVerbatim = nil;
         NSString *mathSource = [attrs objectForKey:OMMarkdownRendererDisplayMathSourceAttributeName];
         if (mathSource != nil) {
-            if (mathSource != lastMath) {
+            if (![mathSource isEqual:lastMath]) {
                 [group->atoms addObject:OMNewAtom([NSString stringWithFormat:@"$$%@$$", mathSource], structure, YES)];
                 lastMath = mathSource;
             }
@@ -801,10 +910,8 @@ NSString *OMMarkdownForAttributedStringRange(NSAttributedString *text, NSRange r
     }
 
     NSMutableString *out = [NSMutableString string];
-    NSMutableSet *started = [NSMutableSet set];
-    NSMutableSet *elided = [NSMutableSet set];
     OMMarkdownBlock *previous = nil;
-    BOOL firstOfRender = YES;
+    NSMutableIndexSet *elided = [NSMutableIndexSet indexSet];
     for (OMMarkdownGroup *current in groups) {
         if (current->block == nil) {
             NSString *foreign = OMTrimmedNewlines(current->plain);
@@ -816,7 +923,6 @@ NSString *OMMarkdownForAttributedStringRange(NSAttributedString *text, NSRange r
             }
             [out appendString:foreign];
             previous = nil;
-            firstOfRender = YES;
             continue;
         }
         NSString *body = OMBlockBody(current);
@@ -824,57 +930,64 @@ NSString *OMMarkdownForAttributedStringRange(NSAttributedString *text, NSRange r
             continue;
         }
         NSArray *containers = current->block->containers;
-        if (firstOfRender) {
-            // Starting inside a nested list: the outer items' markers
-            // aren't in the selection, so the inner item stands alone.
+        NSUInteger shared = OMSharedDepth(previous, current->block);
+        if (previous == nil) {
+            // The first block written from a render: if it starts inside
+            // a nested list, the outer items' markers aren't selected, so
+            // the inner item stands alone.
+            [elided removeAllIndexes];
             OMMarkdownContainer *innermost = OMInnermostItem(current->block);
-            for (OMMarkdownContainer *container in containers) {
+            NSUInteger d = 0;
+            for (; d < [containers count]; d++) {
+                OMMarkdownContainer *container = [containers objectAtIndex:d];
                 if (container->kind == OMMarkdownContainerListItem && container != innermost) {
-                    [elided addObject:[NSValue valueWithNonretainedObject:container]];
+                    [elided addIndex:d];
                 }
             }
-            firstOfRender = NO;
+        } else {
+            // Containers that end here are no longer elided.
+            if ([elided count] > 0 && [elided lastIndex] >= shared) {
+                [elided removeIndexesInRange:NSMakeRange(shared, [elided lastIndex] + 1 - shared)];
+            }
         }
+        NSUInteger startedDepth = shared;
 
         if ([out length] > 0) {
-            OMMarkdownContainer *previousItem = previous != nil ? OMInnermostItem(previous) : nil;
-            OMMarkdownContainer *item = OMInnermostItem(current->block);
-            if (previousItem != nil && item != nil && item != previousItem && item->tight &&
-                OMBlocksShareList(previous, current->block)) {
+            if (OMFollowsInTightList(previous, current->block)) {
                 [out appendString:@"\n"];
             } else {
                 // A blank line, inside the containers both blocks share.
-                NSMutableArray *shared = [NSMutableArray array];
-                NSUInteger i = 0;
-                NSArray *previousContainers = previous != nil ? previous->containers : nil;
-                for (; i < [containers count] && i < [previousContainers count]; i++) {
-                    if ([containers objectAtIndex:i] != [previousContainers objectAtIndex:i]) {
-                        break;
-                    }
-                    [shared addObject:[containers objectAtIndex:i]];
-                }
                 [out appendString:@"\n"];
-                OMAppendLines(out, [NSArray arrayWithObject:@""], shared, started, elided);
-                [out appendString:@"\n"];
-            }
-        }
-
-        // A GitHub alert's "[!NOTE]" line, the first time into the quote.
-        NSUInteger index = 0;
-        for (; index < [containers count]; index++) {
-            OMMarkdownContainer *container = [containers objectAtIndex:index];
-            NSValue *key = [NSValue valueWithNonretainedObject:container];
-            if (container->kind == OMMarkdownContainerQuote && container->alertKind != nil &&
-                ![started containsObject:key]) {
+                NSUInteger blankStarted = shared;
                 OMAppendLines(out,
-                              [NSArray arrayWithObject:[NSString stringWithFormat:@"[!%@]", container->alertKind]],
-                              [containers subarrayWithRange:NSMakeRange(0, index + 1)],
-                              started,
+                              [NSArray arrayWithObject:@""],
+                              [NSArray arrayWithObject:[NSNumber numberWithUnsignedInteger:shared]],
+                              containers,
+                              &blankStarted,
                               elided);
                 [out appendString:@"\n"];
             }
         }
-        OMAppendLines(out, [body componentsSeparatedByString:@"\n"], containers, started, elided);
+
+        NSMutableArray *lines = [NSMutableArray array];
+        NSMutableArray *depths = [NSMutableArray array];
+        // A GitHub alert's "[!NOTE]" line, on entering the quote.
+        NSUInteger d = shared;
+        for (; d < [containers count]; d++) {
+            OMMarkdownContainer *container = [containers objectAtIndex:d];
+            if (container->kind == OMMarkdownContainerQuote && container->alertKind != nil) {
+                [lines addObject:[NSString stringWithFormat:@"[!%@]", container->alertKind]];
+                [depths addObject:[NSNumber numberWithUnsignedInteger:d + 1]];
+            }
+        }
+        for (NSString *line in [body componentsSeparatedByString:@"\n"]) {
+            [lines addObject:line];
+            [depths addObject:[NSNumber numberWithUnsignedInteger:[containers count]]];
+        }
+        if ([out length] > 0 && ![out hasSuffix:@"\n"]) {
+            [out appendString:@"\n"];
+        }
+        OMAppendLines(out, lines, depths, containers, &startedDepth, elided);
         previous = current->block;
     }
     return out;
