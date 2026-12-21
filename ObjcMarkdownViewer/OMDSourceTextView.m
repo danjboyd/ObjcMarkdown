@@ -711,9 +711,21 @@ logKeyDown:
     }
 
     unichar key = [chars characterAtIndex:0];
-    // GNUstep's default key bindings have Control-Home/End and
-    // Shift-Home/End but not Control-Shift-Home/End: select to the start
-    // or end of the document here, as other editors do.
+    // Control-Home/End go to the start or end of the document and
+    // Control-Shift-Home/End select to it, as in other editors. Handled
+    // here because the platforms' own key bindings differ: GNUstep's have
+    // Control-Home/End but not Control-Shift-Home/End, and macOS's have
+    // neither.
+    if (normalized == NSControlKeyMask) {
+        if (key == NSHomeFunctionKey) {
+            [self moveToBeginningOfDocument:self];
+            return YES;
+        }
+        if (key == NSEndFunctionKey) {
+            [self moveToEndOfDocument:self];
+            return YES;
+        }
+    }
     if (normalized == (NSControlKeyMask | NSShiftKeyMask)) {
         if (key == NSHomeFunctionKey) {
             [self moveToBeginningOfDocumentAndModifySelection:self];
