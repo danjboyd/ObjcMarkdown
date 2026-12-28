@@ -11,7 +11,9 @@ the Linux and Windows updater (macOS uses Sparkle).
   `versionSignature`, the platform match, a version that must be newer) and
   the `v0.1.21` updater fixes. `GPUpdaterDownloadToFile()` now fails when its
   destination exists. The packaging workflows pin the packager at `v0.1.21`
-  too; they build the packages' updater, not this copy.
+  too. The AppImage and the MSI ship this copy: the app's build (and so
+  each package's) makes the libraries and `gp-update-helper` from these
+  files, so a fix reaches users only when it's copied here.
 - Copied: `Headers/` and `Source/` of each, unchanged. The helper's
   `Source/monocypher/` is Monocypher 4.0.2 (CC0), which checks the update
   payloads' Ed25519 signatures; its README there gives the tarball's hash.
