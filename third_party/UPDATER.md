@@ -4,13 +4,15 @@
 `updater/objc/` in [danjboyd/gnustep-packager](https://github.com/danjboyd/gnustep-packager),
 the Linux and Windows updater (macOS uses Sparkle).
 
-- Source: gnustep-packager `updater/objc` at `v0.1.21` (`deb31fb`), taken
+- Source: gnustep-packager `updater/objc` at `v0.1.22` (`2c8e61e`), taken
   whole. Every fix this copy carried on top of `v0.1.4` (#9, #20, #21, #35,
   #36, #37, #49, #50, #69 and the bezel-less progress label) is in that
   release, along with the update checks since `v0.1.9` (each feed asset's
   `versionSignature`, the platform match, a version that must be newer) and
-  the `v0.1.21` updater fixes. `GPUpdaterDownloadToFile()` now fails when its
-  destination exists. The packaging workflows pin the packager at `v0.1.21`
+  the `v0.1.21` updater fixes, and from `v0.1.22` Windows hashing of a
+  download under a profile path with non-ASCII letters and removal of a
+  finished update's download at the next launch. `GPUpdaterDownloadToFile()` now fails when its
+  destination exists. The packaging workflows pin the packager at `v0.1.22`
   too. The AppImage and the MSI ship this copy: the app's build (and so
   each package's) makes the libraries and `gp-update-helper` from these
   files, so a fix reaches users only when it's copied here.
