@@ -17,7 +17,8 @@ the Linux and Windows updater (macOS uses Sparkle).
   payloads' Ed25519 signatures; its README there gives the tarball's hash.
 - Ours: the `GNUmakefile`s, which build them with gnustep-make as part of this
   tree (the packager's own `Makefile`s are not copied). The helper builds
-  `GPUpdaterCore/Source/GPUpdaterDownload.m` and `GPUpdaterWinHTTP.c` itself,
+  `GPUpdaterCore/Source/GPUpdater.m`, `GPUpdaterDownload.m` and
+  `GPUpdaterWinHTTP.c` itself,
   and both link `-lwinhttp` on Windows.
 - Signing: `packaging/ci/sign-update-feed.py` adds each payload's
   `edSignature` and `versionSignature` to the feed in the release jobs
