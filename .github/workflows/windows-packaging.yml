@@ -33,7 +33,7 @@ jobs:
 
   build-msi:
     needs: resolve-version
-    uses: danjboyd/gnustep-packager/.github/workflows/package-gnustep-app.yml@v0.1.19
+    uses: danjboyd/gnustep-packager/.github/workflows/package-gnustep-app.yml@v0.1.21
     with:
       manifest-path: packaging/manifests/windows-msi.manifest.json
       backend: msi
@@ -57,6 +57,10 @@ jobs:
       run-smoke: true
       upload-artifacts: true
       artifact-name: objcmarkdown-windows
+      # Logs only from a failed run, kept 3 days: Actions storage is shared
+      # with every danjboyd repo.
+      upload-logs: failure
+      log-retention-days: 3
     secrets: inherit
 
   # Every DLL the packaged exes and DLLs import (the provisioned theme's
@@ -101,7 +105,9 @@ jobs:
           name: objcmarkdown-windows-packages
           path: dist/windows
 
-      # Each payload in the feed gets an Ed25519 signature (edSignature),
+      # Each payload in the feed gets two Ed25519 signatures: edSignature over
+      # its bytes and versionSignature over its package, version, channel,
+      # platform and sha256 (gnustep-packager's update-feed contract),
       # made with the key Sparkle signs the macOS updates with; copies whose
       # update config has the public key refuse an unsigned payload.
       - name: Sign Windows Update Feed
@@ -111,6 +117,7 @@ jobs:
         run: |
           set -euo pipefail
           export UPDATE_ED_PUBLIC_KEY="$(python3 -c 'import plistlib; print(plistlib.load(open("macos/Info.plist", "rb"))["SUPublicEDKey"])')"
+          python3 packaging/ci/sign-update-feed.py --self-test
           for feed in dist/windows/*.update-feed.json; do
             python3 packaging/ci/sign-update-feed.py "$feed" dist/windows
           done

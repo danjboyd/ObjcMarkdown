@@ -1,6 +1,8 @@
 #import "GPUpdater.h"
 #import "GPUpdaterDownload.h"
 
+#include <string.h>
+
 static NSString * const GPUpdaterErrorDomain = @"GPUpdaterErrorDomain";
 static NSString * const GPUpdaterRuntimeConfigRelativePath = @"metadata/updates/gnustep-packager-update.json";
 static NSString * const GPUpdaterAppImageRuntimeConfigRelativePath = @"usr/metadata/updates/gnustep-packager-update.json";
@@ -9,7 +11,8 @@ typedef NS_ENUM(NSInteger, GPUpdaterErrorCode) {
   GPUpdaterErrorInvalidConfiguration = 1,
   GPUpdaterErrorConfigurationNotFound = 2,
   GPUpdaterErrorFeedLoadFailed = 3,
-  GPUpdaterErrorFeedParseFailed = 4
+  GPUpdaterErrorFeedParseFailed = 4,
+  GPUpdaterErrorNoAssetForPlatform = 5
 };
 
 @interface GPUpdateAsset ()
@@ -25,6 +28,7 @@ typedef NS_ENUM(NSInteger, GPUpdaterErrorCode) {
 @property (nonatomic, readwrite, copy) NSString *updateInformation;
 @property (nonatomic, readwrite, retain) NSURL *zsyncURL;
 @property (nonatomic, readwrite, copy) NSString *edSignature;
+@property (nonatomic, readwrite, copy) NSString *versionSignature;
 @end
 
 @interface GPUpdateRelease ()
@@ -222,6 +226,103 @@ static NSComparisonResult GPCompareVersions(NSString *leftVersion, NSString *rig
   return NSOrderedSame;
 }
 
+NSString *GPUpdaterCurrentPlatform(void) {
+#if defined(__APPLE__)
+  return @"macos";
+#else
+#if defined(_WIN32)
+  NSString *system = @"windows";
+#else
+  NSString *system = @"linux";
+#endif
+#if defined(__x86_64__) || defined(_M_X64)
+  NSString *architecture = @"x64";
+#elif defined(__aarch64__) || defined(_M_ARM64)
+  NSString *architecture = @"arm64";
+#else
+  NSString *architecture = @"unknown";
+#endif
+  return [NSString stringWithFormat:@"%@-%@", system, architecture];
+#endif
+}
+
+GPUpdateAsset *GPUpdaterPreferredAsset(NSArray *assets, NSString *backend, NSString *platform) {
+  BOOL x64 = [platform hasSuffix:@"-x64"];
+  NSEnumerator *assetEnumerator = [assets objectEnumerator];
+  GPUpdateAsset *asset = nil;
+  while ((asset = [assetEnumerator nextObject]) != nil) {
+    if (![[asset backend] isEqualToString:backend]) {
+      continue;
+    }
+    if ([[asset platform] length] == 0 ? x64 : [[asset platform] isEqualToString:platform]) {
+      return asset;
+    }
+  }
+  return nil;
+}
+
+BOOL GPUpdaterIsPlainFileName(NSString *name) {
+  NSUInteger length = [name length];
+  if (length == 0 || [name isEqualToString:@"."] || [name isEqualToString:@".."]) {
+    return NO;
+  }
+
+  NSUInteger index = 0;
+  for (index = 0; index < length; index++) {
+    unichar character = [name characterAtIndex:index];
+    if (character < 0x20 || (character >= 0x7f && character < 0xa0)) {
+      return NO;
+    }
+    if (character < 0x80 && strchr("/\\:*?\"<>|", (int)character) != NULL) {
+      return NO;
+    }
+  }
+
+  // Windows drops trailing dots and spaces.
+  unichar last = [name characterAtIndex:length - 1];
+  if (last == '.' || last == ' ') {
+    return NO;
+  }
+
+  // Windows device names are reserved with any extension ("nul.msi").
+  NSString *stem = [[name componentsSeparatedByString:@"."] objectAtIndex:0];
+  stem = [[stem stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@" "]] uppercaseString];
+  if ([[NSArray arrayWithObjects:@"CON", @"PRN", @"AUX", @"NUL", @"CONIN$", @"CONOUT$", nil] containsObject:stem]) {
+    return NO;
+  }
+  if ([stem length] == 4 && ([stem hasPrefix:@"COM"] || [stem hasPrefix:@"LPT"])) {
+    // The superscript digits 1, 2 and 3 count as digits here.
+    unichar digit = [stem characterAtIndex:3];
+    if ((digit >= '0' && digit <= '9') || digit == 0xb9 || digit == 0xb2 || digit == 0xb3) {
+      return NO;
+    }
+  }
+  return YES;
+}
+
+NSComparisonResult GPUpdaterCompareVersions(NSString *leftVersion, NSString *rightVersion) {
+  return GPCompareVersions(leftVersion, rightVersion);
+}
+
+NSData *GPUpdaterVersionSignatureMessage(NSString *packageIdentifier, NSString *version, NSString *channel, NSString *platform, NSString *SHA256) {
+  NSArray *parts = [NSArray arrayWithObjects:@"gnustep-packager-update-v1",
+                                             packageIdentifier ? packageIdentifier : @"",
+                                             version ? version : @"",
+                                             channel ? channel : @"",
+                                             platform ? platform : @"",
+                                             SHA256 ? [SHA256 lowercaseString] : @"",
+                                             nil];
+  NSCharacterSet *lineBreaks = [NSCharacterSet newlineCharacterSet];
+  NSUInteger index = 0;
+  for (index = 0; index < [parts count]; index++) {
+    NSString *part = [parts objectAtIndex:index];
+    if ([part length] == 0 || [part rangeOfCharacterFromSet:lineBreaks].location != NSNotFound) {
+      return nil;
+    }
+  }
+  return [[parts componentsJoinedByString:@"\n"] dataUsingEncoding:NSUTF8StringEncoding];
+}
+
 static GPUpdateAsset *GPUpdateAssetFromDictionary(NSDictionary *dictionary) {
   if (dictionary == nil) {
     return nil;
@@ -238,6 +339,7 @@ static GPUpdateAsset *GPUpdateAssetFromDictionary(NSDictionary *dictionary) {
   asset.installerVersion = GPStringValue([dictionary objectForKey:@"msiVersion"]);
   asset.updateInformation = GPStringValue([dictionary objectForKey:@"updateInformation"]);
   asset.edSignature = GPStringValue([dictionary objectForKey:@"edSignature"]);
+  asset.versionSignature = GPStringValue([dictionary objectForKey:@"versionSignature"]);
 
   NSNumber *sizeValue = GPNumberValue([dictionary objectForKey:@"sizeBytes"]);
   asset.sizeBytes = sizeValue != nil ? [sizeValue unsignedLongLongValue] : 0ULL;
@@ -247,7 +349,7 @@ static GPUpdateAsset *GPUpdateAssetFromDictionary(NSDictionary *dictionary) {
     asset.zsyncURL = GPURLFromString([zsync objectForKey:@"url"]);
   }
 
-  if ([asset.backend length] == 0 || [asset.name length] == 0 || asset.URL == nil) {
+  if ([asset.backend length] == 0 || !GPUpdaterIsPlainFileName(asset.name) || asset.URL == nil) {
     return nil;
   }
 
@@ -283,6 +385,10 @@ static GPUpdateRelease *GPUpdateReleaseFromDictionary(NSDictionary *dictionary) 
   return release;
 }
 
+GPUpdateRelease *GPUpdaterReleaseFromDictionary(NSDictionary *dictionary) {
+  return GPUpdateReleaseFromDictionary([dictionary isKindOfClass:[NSDictionary class]] ? dictionary : nil);
+}
+
 @implementation GPUpdateAsset
 
 @synthesize backend = _backend;
@@ -297,6 +403,7 @@ static GPUpdateRelease *GPUpdateReleaseFromDictionary(NSDictionary *dictionary) 
 @synthesize updateInformation = _updateInformation;
 @synthesize zsyncURL = _zsyncURL;
 @synthesize edSignature = _edSignature;
+@synthesize versionSignature = _versionSignature;
 
 - (void)dealloc {
   [_backend release];
@@ -310,6 +417,7 @@ static GPUpdateRelease *GPUpdateReleaseFromDictionary(NSDictionary *dictionary) 
   [_updateInformation release];
   [_zsyncURL release];
   [_edSignature release];
+  [_versionSignature release];
   [super dealloc];
 }
 
@@ -581,15 +689,25 @@ static void GPApplyFeedOverride(GPUpdaterConfiguration *configuration) {
   return [NSString stringWithFormat:@"%@%@", _prefix, suffix];
 }
 
+// Seconds since 1970, not an NSDate: gnustep-base reads a plist date back shifted by the zone's
+// offset, so one stored as a date moved on every read and write of the defaults. The old
+// "lastCheckDate" key can't be trusted, so it's ignored, which makes one check due, and goes with
+// the next time stored.
 - (NSDate *)lastCheckDate {
-  return [_defaults objectForKey:[self _key:@"lastCheckDate"]];
+  id time = [_defaults objectForKey:[self _key:@"lastCheckTime"]];
+  if (![time isKindOfClass:[NSNumber class]]) {
+    return nil;
+  }
+  return [NSDate dateWithTimeIntervalSince1970:[time doubleValue]];
 }
 
 - (void)setLastCheckDate:(NSDate *)date {
+  [_defaults removeObjectForKey:[self _key:@"lastCheckDate"]];
   if (date != nil) {
-    [_defaults setObject:date forKey:[self _key:@"lastCheckDate"]];
+    [_defaults setObject:[NSNumber numberWithDouble:[date timeIntervalSince1970]]
+                  forKey:[self _key:@"lastCheckTime"]];
   } else {
-    [_defaults removeObjectForKey:[self _key:@"lastCheckDate"]];
+    [_defaults removeObjectForKey:[self _key:@"lastCheckTime"]];
   }
 }
 
@@ -687,7 +805,8 @@ static void GPApplyFeedOverride(GPUpdaterConfiguration *configuration) {
   }
 
   NSTimeInterval elapsed = [[NSDate date] timeIntervalSinceDate:lastCheckDate];
-  return elapsed >= [[self configuration] minimumCheckInterval];
+  // A time in the future (the clock was changed) would otherwise hold checks off until it passes.
+  return elapsed < 0 || elapsed >= [[self configuration] minimumCheckInterval];
 }
 
 - (void)start {
@@ -710,6 +829,13 @@ static void GPApplyFeedOverride(GPUpdaterConfiguration *configuration) {
 }
 
 - (void)checkForUpdates {
+  // This check replaces the one start scheduled. Left pending, that timer can't fire during the modal
+  // alert this check may show (it runs in the default mode only), so it fired when Install Update
+  // closed the alert, and offered the same update again over the download.
+  [_startupTimer invalidate];
+  [_startupTimer release];
+  _startupTimer = nil;
+
   @synchronized (self) {
     if (_checkInProgress) {
       return;
@@ -755,15 +881,7 @@ static void GPApplyFeedOverride(GPUpdaterConfiguration *configuration) {
 }
 
 - (GPUpdateAsset *)_preferredAssetForRelease:(GPUpdateRelease *)release {
-  NSEnumerator *assetEnumerator = [[release assets] objectEnumerator];
-  GPUpdateAsset *asset = nil;
-  while ((asset = [assetEnumerator nextObject]) != nil) {
-    if ([[asset backend] isEqualToString:[[self configuration] backend]]) {
-      return asset;
-    }
-  }
-
-  return nil;
+  return GPUpdaterPreferredAsset([release assets], [[self configuration] backend], GPUpdaterCurrentPlatform());
 }
 
 - (GPUpdateCheckResult *)checkForUpdatesSynchronously:(NSError **)error {
@@ -802,6 +920,8 @@ static void GPApplyFeedOverride(GPUpdaterConfiguration *configuration) {
   NSArray *releaseDictionaries = GPArrayValue([feed objectForKey:@"releases"]);
   GPUpdateRelease *bestRelease = nil;
   GPUpdateAsset *bestAsset = nil;
+  // The newest release that has this backend only for other platforms.
+  GPUpdateRelease *otherPlatformRelease = nil;
   NSEnumerator *releaseEnumerator = [releaseDictionaries objectEnumerator];
   NSDictionary *releaseDictionary = nil;
   while ((releaseDictionary = [releaseEnumerator nextObject]) != nil) {
@@ -812,6 +932,19 @@ static void GPApplyFeedOverride(GPUpdaterConfiguration *configuration) {
 
     GPUpdateAsset *asset = [self _preferredAssetForRelease:release];
     if (asset == nil) {
+      BOOL hasBackend = NO;
+      NSEnumerator *assetEnumerator = [[release assets] objectEnumerator];
+      GPUpdateAsset *candidate = nil;
+      while ((candidate = [assetEnumerator nextObject]) != nil) {
+        if ([[candidate backend] isEqualToString:[[self configuration] backend]]) {
+          hasBackend = YES;
+        }
+      }
+      if (hasBackend &&
+          GPCompareVersions([release version], [[self configuration] currentVersion]) == NSOrderedDescending &&
+          (otherPlatformRelease == nil || GPCompareVersions([release version], [otherPlatformRelease version]) == NSOrderedDescending)) {
+        otherPlatformRelease = release;
+      }
       continue;
     }
 
@@ -829,6 +962,17 @@ static void GPApplyFeedOverride(GPUpdaterConfiguration *configuration) {
 
   GPUpdateCheckResult *result = [[[GPUpdateCheckResult alloc] init] autorelease];
   result.currentVersion = [[self configuration] currentVersion];
+
+  if ((bestRelease == nil || bestAsset == nil) && otherPlatformRelease != nil) {
+    // A newer version exists, but not for this computer: say so rather than
+    // report the app as up to date or install another platform's build.
+    if (error != NULL) {
+      *error = GPMakeUpdaterError(GPUpdaterErrorNoAssetForPlatform,
+        [NSString stringWithFormat:@"Version %@ is available, but has no download for this computer (%@).",
+          [otherPlatformRelease version], GPUpdaterCurrentPlatform()]);
+    }
+    return nil;
+  }
 
   if (bestRelease == nil || bestAsset == nil) {
     result.status = GPUpdateCheckStatusUpToDate;
