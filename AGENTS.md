@@ -36,6 +36,7 @@ Workflow:
 - Make actionable AIManager asks clickable: use `approve` or `choice` with clear options and, when another agent needs the answer, the exact target and `deliver_text`. Labels must distinguish approval, message-only, and hold actions. Use `hands_on` or `freeform` only when Dan must physically do something or provide prose. Verify the returned options and rendering path. Repair a pending prose-only decision ask through `ask.update`; if its kind cannot change, withdraw it and cross-link one structured replacement. Never duplicate an already answered decision to repair delivery.
 - In every AIManager ask, "you" means Dan and "I" means the agent filing it. Name every other agent and say who performs each step; use "You run" only for Dan's action (with a `dan` command block) and "I'll run ... after your yes" for the filing agent's action.
 - When showing Dan a mockup or artifact page, also send its HTML with `laptop.open` under his standing request. For an AIManager ask link to a claude.ai page, set the link `account` to the publishing account.
+- Read `DESIGN.md` (what the library is for, the rules it won't break, what belongs elsewhere, the quick tests) before planning a change to the library.
 - Before asking the user to run the app, the agent should build and get tests green.
 - To check the app by eye without touching the desktop, use the private GNOME display scripts in `tools/dev/` (see `tools/dev/README.md`). The latest session handoff is `docs/internal/handoff-2026-11-12.md` (0.2.8 released; maintenance mode).
 - Track bugs and work as GitHub issues in `danjboyd/ObjcMarkdown`. `OpenIssues.md` and `ClosedIssues.md` are the archive of the earlier file-based tracker; don't add to them.
@@ -46,7 +47,7 @@ Workflow:
 - If `gh auth status` shows a different active account, switch with `gh auth switch -u danjboyd` before doing GitHub-authenticated work.
 - Going forward, use `OracleTestVMs` configured for libvirt-backed leases as the default VM path for Debian and Windows UAT/validation unless the user explicitly asks for a different backend.
 - Release checks (UAT, theme audits, by-eye passes for a release) run on the installed package from CI: the MSI, the AppImage or Flatpak, the dmg. Not a dev build or a locally installed theme. Record the theme commit the package bundles (Linux and Windows) in the check's report; the 0.2.0 MSI shipped a WinUITheme months older than the one its audits ran against.
-- Release candidates are tags with a `-` (`v0.2.1-rc1`): marked pre-release and kept out of the stable update feeds. Only Dan approves a tag.
+- Release candidates are tags with a `-` (`v0.2.1-rc1`): marked pre-release and kept out of the stable update feeds. ObjcMarkdown is a shared project (AIManager ask #14893). Once all checks pass, its owner (objcmarkdown-lead) merges, tags release candidates and publishes pre-releases, then sends Daniel a one-line note. A final release (one that reaches the App Library or that installed copies update to) needs Daniel's yes as an AIManager ask, and so does any release with a failed check or a security-sensitive change.
 - Windows MSI release requirements:
   - bundle `WinUITheme` with the installed runtime payload
   - set `WinUITheme` as the default packaged Windows theme unless the user explicitly changes it
