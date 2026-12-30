@@ -220,8 +220,13 @@ Local packager command:
 pwsh ..\gnustep-packager\scripts\run-packaging-pipeline.ps1 `
   -Manifest packaging\manifests\windows-msi.manifest.json `
   -Backend msi `
-  -RunSmoke
+  -SkipBackendValidation
 ```
+
+> **On a machine people use, pass `-SkipBackendValidation`.** Without it the
+> pipeline installs the MSI in the account that builds it, starts the app and
+> uninstalls it again, which can touch that account's real settings or remove
+> a copy already installed there. Leave validation to CI or a disposable VM.
 
 That produces artifacts under:
 
