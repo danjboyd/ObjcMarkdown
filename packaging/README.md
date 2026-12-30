@@ -94,8 +94,13 @@ From Windows PowerShell with MSYS2 `clang64` installed:
 pwsh ..\gnustep-packager\scripts\run-packaging-pipeline.ps1 `
   -Manifest packaging\manifests\windows-msi.manifest.json `
   -Backend msi `
-  -RunSmoke
+  -SkipBackendValidation
 ```
+
+> **On a machine people use, pass `-SkipBackendValidation`.** Without it the
+> pipeline installs the MSI in the account that builds it, starts the app and
+> uninstalls it again, which can touch that account's real settings or remove
+> a copy already installed there. Leave validation to CI or a disposable VM.
 
 For the tracked clean-machine validation loop, use the OracleTestVMs helper:
 
@@ -149,6 +154,9 @@ Windows build environment:
   -InstallHostDependencies `
   -RunSmoke
 ```
+
+Run this full form only on a clean, disposable Windows machine: it installs,
+starts and uninstalls the MSI in the account that runs it.
 
 The full wrapper is required because it runs:
 
