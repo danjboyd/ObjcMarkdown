@@ -1,15 +1,16 @@
 {
   "formatVersion": 1,
   "provider": "github-release-feed",
-  "generatedAt": "2026-11-16T18:32:11.2958448+00:00",
+  "generatedAt": "2026-12-31T17:33:50.7817528+00:00",
   "channel": "stable",
   "feedUrl": "https://danjboyd.github.io/ObjcMarkdown/updates/windows/stable.json",
   "package": {
     "id": "org.objcmarkdown.MarkdownViewer",
     "name": "ObjcMarkdown",
     "displayName": "Markdown Viewer",
-    "version": "0.2.8",
-    "manufacturer": "ObjcMarkdown"
+    "version": "0.2.9",
+    "manufacturer": "ObjcMarkdown",
+    "summary": "GNUstep Markdown viewer packaged through gnustep-packager."
   },
   "source": {
     "github": {
@@ -19,21 +20,22 @@
   },
   "releases": [
     {
-      "version": "0.2.8",
-      "tag": "v0.2.8",
-      "releaseNotesUrl": "https://github.com/danjboyd/ObjcMarkdown/releases/tag/v0.2.8",
+      "version": "0.2.9",
+      "tag": "v0.2.9",
+      "releaseNotesUrl": "https://github.com/danjboyd/ObjcMarkdown/releases/tag/v0.2.9",
       "assets": [
         {
           "backend": "msi",
           "platform": "windows-x64",
           "kind": "msi",
-          "name": "ObjcMarkdown-0.2.8-win64.msi",
-          "url": "https://github.com/danjboyd/ObjcMarkdown/releases/download/v0.2.8/ObjcMarkdown-0.2.8-win64.msi",
-          "sha256": "f7585fa4d70e64b447426d4c6b108965e46c80f60d08bfd24cbcd40ce5d21353",
-          "sizeBytes": 56431279,
+          "name": "ObjcMarkdown-0.2.9-win64.msi",
+          "url": "https://github.com/danjboyd/ObjcMarkdown/releases/download/v0.2.9/ObjcMarkdown-0.2.9-win64.msi",
+          "sha256": "0cc51c8d97f9527eb01362a1da6794d922d63fd4422557b8b988ac2bedac0a8f",
+          "sizeBytes": 59496743,
           "installScope": "perUser",
-          "msiVersion": "0.2.8.0",
-          "edSignature": "qCQCoqZ1hDxSCiDxGM/rFOEE8oN9oQ4yue5B4TxU7SCDat8/ho0+pdhrUTHgf8ry+7j3WSqfxRj5/ibf0iWcBQ=="
+          "msiVersion": "0.2.9.0",
+          "edSignature": "w5aFfqFyw4k4fVmKoEaygFYKpU9yGpH0PK60An3sXQtqBqKxGci81Jagz3e4PuwxNba2lozMBEQQ/Eiy1q9MCQ==",
+          "versionSignature": "qpfY3Wquo+Xy/bFn7UThfVGzgVRM4xZn10ScZW5btyIQ+n2eP4w7wSdllSJsURkchw2Tu3EyevW4oKfhIevcBQ=="
         }
       ]
     }
