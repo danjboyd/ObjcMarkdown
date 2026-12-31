@@ -1,0 +1,13 @@
+{
+  "compliance": {
+    "runtimeNotices": [
+      {
+        "name": "TinyTeX (TeX Live 2026 programs and packages)",
+        "version": "v2026.10",
+        "license": "GPL-2.0-or-later, LPPL-1.3c and others, as listed in the file",
+        "homepage": "https://yihui.org/tinytex/",
+        "stageRelativePath": "metadata/licenses/tinytex-licences.txt"
+      }
+    ]
+  }
+}

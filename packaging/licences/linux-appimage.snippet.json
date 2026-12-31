@@ -1,0 +1,13 @@
+{
+  "compliance": {
+    "runtimeNotices": [
+      {
+        "name": "pandoc and its Haskell libraries",
+        "version": "3.1.11.1+ds-2 (Debian)",
+        "license": "GPL-2.0-or-later, and as listed in the file",
+        "homepage": "https://pandoc.org",
+        "stageRelativePath": "metadata/licenses/pandoc-licences.txt"
+      }
+    ]
+  }
+}
